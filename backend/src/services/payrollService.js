@@ -18,7 +18,7 @@ const EMPLOYEE_PAYROLL_SELECT = [
   '_id', 'organizationId', 'locationId', 'name', 'email', 'phone', 'createdAt',
   'bankName', 'bankBranch', 'bankAccountHolder', 'bankAccountNumber', 'bankRoutingCode',
   'designation', 'skillCategory', 'parentName', 'basicPay', 'dearnessAllowance',
-  'epfoApplicable', 'esicApplicable', 'department', 'jobTitle', 'currency', 'dailySalary',
+  'epfoApplicable', 'esicApplicable', 'bonusApplicable', 'department', 'jobTitle', 'currency', 'dailySalary',
   'status', 'disabledOn',
 ].join(' ');
 const ATTENDANCE_PAYROLL_SELECT = 'employeeId date status';
@@ -180,6 +180,7 @@ function payrollLinesForEmployees(user, employees, attendanceByEmployee, overtim
         dearnessAllowance: Number(employee.dearnessAllowance) || 0,
         epfoApplicable: Boolean(employee.epfoApplicable),
         esicApplicable: Boolean(employee.esicApplicable),
+        bonusApplicable: employee.bonusApplicable !== false,
         department: employee.department || '',
         jobTitle: employee.jobTitle || '',
         currency,
@@ -454,7 +455,7 @@ function wageRegisterRow(line, rates) {
   const overtimeRate = round2((dailyWage / hoursPerDay) * multiplier);
   const overtimeWages = round2(overtimeHours * overtimeRate);
   const bonusBase = rates.bonusWageCeiling > 0 ? Math.min(wages, rates.bonusWageCeiling) : wages;
-  const bonus = (bonusBase * rates.bonusRate) / 100;
+  const bonus = line.bonusApplicable !== false ? (bonusBase * rates.bonusRate) / 100 : 0;
   const totalWages = wages + bonus + overtimeWages;
   const epfBase = rates.epfWageCeiling > 0 ? Math.min(wages, rates.epfWageCeiling) : wages;
   const epf = line.epfoApplicable ? (epfBase * rates.epfRate) / 100 : 0;
@@ -497,7 +498,7 @@ async function calculateWageRegister(user, options = {}) {
   const [payroll, location, organization, settings] = await Promise.all([
     calculatePayroll(user, { organizationId, locationId: options.locationId, fromDate, toDate }),
     Location.findOne({ _id: options.locationId, organizationId }).lean(),
-    User.findOne({ _id: organizationId, role: 'organization' }).select('organizationName area').lean(),
+    User.findOne({ _id: organizationId, role: 'organization' }).select('organizationName address area').lean(),
     getSettingsFor('wageRegister', month),
   ]);
   if (!location) throw httpError(404, 'Location not found for this organization.');
@@ -550,7 +551,7 @@ async function calculateWageRegister(user, options = {}) {
       signatureImage: settings.signatureImage,
       organizationName: organization?.organizationName || '',
       workName: location.workName || '',
-      address: location.address || location.name || '',
+      address: organization?.address || '',
       opNumber: location.opNumber || '',
     },
     rates,

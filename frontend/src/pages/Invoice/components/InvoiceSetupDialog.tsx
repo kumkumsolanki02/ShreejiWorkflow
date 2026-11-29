@@ -199,7 +199,7 @@ function InvoiceSetupDialog({ isOpen, organizationId, locationId, setup, skillCa
 						{error ? <Alert status="error" borderRadius="md"><AlertIcon />{error}</Alert> : null}
 						<SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
 							<Box gridColumn={{ md: 'span 2' }}>
-								<FormInput label="Name of work" maxLength={300} placeholder={setup.defaultWorkTitle} value={values.workTitle} helperText={autoHelp(values.workTitle, setup.defaultWorkTitle, 'location work name')} onChange={(event) => setField('workTitle', event.target.value)} />
+								<FormInput label="Name of work" maxLength={300} placeholder={setup.defaultWorkTitle} value={values.workTitle} helperText={autoHelp(values.workTitle, setup.defaultWorkTitle, 'work name and organization address')} onChange={(event) => setField('workTitle', event.target.value)} />
 							</Box>
 							<FormInput label="LOA / GeM contract number" maxLength={120} placeholder={setup.defaultLoaNumber || 'GEMC-511687787412439'} value={values.loaNumber} helperText={autoHelp(values.loaNumber, setup.defaultLoaNumber, "location's LOA reference")} onChange={(event) => setField('loaNumber', event.target.value)} />
 							<FormInput label="LOA date" type="date" value={values.loaDate} onChange={(event) => setField('loaDate', event.target.value)} />

@@ -30,6 +30,7 @@ const COLUMNS = [
 	{ field: 'esicNumber', label: 'ESIC insurance number' },
 	{ field: 'epfoApplicable', label: 'EPFO applicable', kind: 'boolean' },
 	{ field: 'esicApplicable', label: 'ESIC applicable', kind: 'boolean' },
+	{ field: 'bonusApplicable', label: 'Bonus applicable', kind: 'boolean' },
 	{ field: 'bankName', label: 'Bank name' },
 	{ field: 'bankBranch', label: 'Branch' },
 	{ field: 'bankAccountHolder', label: 'Account holder' },

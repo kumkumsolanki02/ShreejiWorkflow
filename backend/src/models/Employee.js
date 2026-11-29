@@ -24,6 +24,7 @@ const employeeSchema = new mongoose.Schema(
     otherAllowances: { type: String, trim: true, maxlength: 1000, default: '' },
     epfoApplicable: { type: Boolean, default: false },
     esicApplicable: { type: Boolean, default: false },
+    bonusApplicable: { type: Boolean, default: true },
     duties: { type: String, trim: true, maxlength: 2000, default: '' },
     maternityBenefits: { type: String, trim: true, maxlength: 2000, default: '' },
     otherInformation: { type: String, trim: true, maxlength: 2000, default: '' },

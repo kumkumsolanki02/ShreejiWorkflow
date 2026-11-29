@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const ClientInvoice = require('../models/ClientInvoice');
 const InvoiceSetup = require('../models/InvoiceSetup');
 const Location = require('../models/Location');
+const User = require('../models/User');
 const { httpError } = require('../utils/httpError');
 const { getDocumentSettings, getInvoiceSettingsFor } = require('./documentSettingsService');
 const { calculatePayroll, monthRange } = require('./payrollService');
@@ -72,6 +73,15 @@ async function findLocation(organizationId, locationId) {
   const location = await Location.findOne({ _id: locationId, organizationId }).lean();
   if (!location) throw httpError(404, 'Location not found for this organization.');
   return location;
+}
+
+async function organizationAddress(organizationId) {
+  const organization = await User.findOne({ _id: organizationId, role: 'organization' }).select('address').lean();
+  return organization?.address || '';
+}
+
+function workTitleDefault(location, orgAddress) {
+  return [location.workName, orgAddress].filter(Boolean).join(' at ');
 }
 
 function defaultItems(categories, qtySource = 'mandays') {
@@ -304,7 +314,7 @@ function fillDescription(description, stats, rules, item) {
     .replace(/\{unit\}/gi, item.unit || '');
 }
 
-function publicSetup(setup, location, settings) {
+function publicSetup(setup, location, settings, orgAddress = '') {
   return {
     saved: Boolean(setup._id),
     workTitle: setup.workTitle || '',
@@ -335,7 +345,7 @@ function publicSetup(setup, location, settings) {
     labourQtyType: LABOUR_QTY_SOURCES.has(setup.labourQtyType) ? setup.labourQtyType : '',
     defaultLabourQty: labourQtyDefault(settings),
     defaultVendorCode: settings.vendorCode,
-    defaultWorkTitle: [location.workName, location.name].filter(Boolean).join(' at '),
+    defaultWorkTitle: workTitleDefault(location, orgAddress),
     defaultLoaNumber: location.loaReference || '',
     defaultSapPo: location.opNumber || '',
   };
@@ -376,8 +386,12 @@ async function locationLines(location, month) {
 async function getInvoiceSetup(user, organizationId, locationId) {
   requireAdmin(user);
   const location = await findLocation(organizationId, locationId);
-  const [setup, settings] = await Promise.all([loadSetup(location), getDocumentSettings('invoice')]);
-  return { setup: publicSetup(setup, location, settings) };
+  const [setup, settings, orgAddress] = await Promise.all([
+    loadSetup(location),
+    getDocumentSettings('invoice'),
+    organizationAddress(organizationId),
+  ]);
+  return { setup: publicSetup(setup, location, settings, orgAddress) };
 }
 
 function billingOf(item, label) {
@@ -438,9 +452,12 @@ async function saveInvoiceSetup(user, organizationId, locationId, input = {}) {
     labourQtyType: LABOUR_QTY_SOURCES.has(input.labourQtyType) ? input.labourQtyType : '',
     items: parseSetupItems(input.items, input.autoLabour !== false),
   };
-  const setup = await InvoiceSetup.findOneAndUpdate({ locationId: location._id }, { $set: values }, { returnDocument: 'after', upsert: true, runValidators: true }).lean();
-  const settings = await getDocumentSettings('invoice');
-  return { setup: publicSetup(setup, location, settings) };
+  const [setup, settings, orgAddress] = await Promise.all([
+    InvoiceSetup.findOneAndUpdate({ locationId: location._id }, { $set: values }, { returnDocument: 'after', upsert: true, runValidators: true }).lean(),
+    getDocumentSettings('invoice'),
+    organizationAddress(organizationId),
+  ]);
+  return { setup: publicSetup(setup, location, settings, orgAddress) };
 }
 
 function periodOf(month) {
@@ -626,9 +643,9 @@ function effectiveItems(setup, lines, settings, month) {
   return [...generated, ...kept];
 }
 
-function contractOf(setup, location, settings) {
+function contractOf(setup, location, settings, orgAddress = '') {
   return {
-    workTitle: setup.workTitle || [location.workName, location.name].filter(Boolean).join(' at '),
+    workTitle: setup.workTitle || workTitleDefault(location, orgAddress),
     vendorCode: setup.vendorCode || settings.vendorCode || '',
     loaNumber: setup.loaNumber || location.loaReference || '',
     sapPo: setup.sapPo || location.opNumber || '',
@@ -683,11 +700,12 @@ async function previewInvoice(user, organizationId, locationId, query = {}) {
   requireAdmin(user);
   const location = await findLocation(organizationId, locationId);
   const period = periodOf(query.month);
-  const [setup, settings, lines, saved] = await Promise.all([
+  const [setup, settings, lines, saved, orgAddress] = await Promise.all([
     loadSetup(location),
     getInvoiceSettingsFor(query.month),
     locationLines(location, query.month),
     ClientInvoice.findOne({ locationId: location._id, month: query.month }).lean(),
+    organizationAddress(organizationId),
   ]);
   const today = new Date().toISOString().slice(0, 10);
   const invoiceYear = invoiceYearOf(today);
@@ -699,7 +717,7 @@ async function previewInvoice(user, organizationId, locationId, query = {}) {
   return {
     period,
     settings,
-    setup: publicSetup(setup, location, settings),
+    setup: publicSetup(setup, location, settings, orgAddress),
     attendance: attendanceSummary(lines, rateRules(settings).monthDays),
     items,
     totals: computeTotals(items, setup.gstRate ?? 18),
@@ -741,10 +759,11 @@ async function saveInvoice(user, organizationId, locationId, month, input = {}) 
   requireAdmin(user);
   const location = await findLocation(organizationId, locationId);
   periodOf(month);
-  const [setup, settings, existing] = await Promise.all([
+  const [setup, settings, existing, orgAddress] = await Promise.all([
     loadSetup(location),
     getInvoiceSettingsFor(month),
     ClientInvoice.findOne({ locationId: location._id, month }),
+    organizationAddress(organizationId),
   ]);
 
   const invoiceDate = isoDate(input.invoiceDate, 'Invoice date', { required: true });
@@ -797,7 +816,7 @@ async function saveInvoice(user, organizationId, locationId, month, input = {}) 
     invoiceDate,
     raBillNo,
     partyName: settings.partyName,
-    ...contractOf(setup, location, settings),
+    ...contractOf(setup, location, settings, orgAddress),
     loaDate: setup.loaDate,
     billToNote: setup.billToNote,
     gstLabel: setup.gstLabel || 'IGST',

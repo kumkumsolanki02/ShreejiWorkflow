@@ -149,6 +149,7 @@ function EmployeeDetailsPage({ employee, isLoading, role, onBack, onEdit, onJoin
 						<Box />
 						<Detail label="EPFO applicable" value={<YesNo value={employee.epfoApplicable} />} />
 						<Detail label="ESIC applicable" value={<YesNo value={employee.esicApplicable} />} />
+						<Detail label="Bonus applicable" value={<YesNo value={employee.bonusApplicable !== false} />} />
 					</Section>
 
 					{isAdmin && (

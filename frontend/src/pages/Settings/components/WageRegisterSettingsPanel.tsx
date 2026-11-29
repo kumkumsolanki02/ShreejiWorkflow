@@ -31,7 +31,7 @@ function WageRegisterSettingsPanel() {
 				<PaperPreview label="Live preview" fontFamily="'Times New Roman', Times, serif">
 					<Text textAlign="center" fontWeight="700" fontSize="md" textDecoration="underline">{values.title || 'Register of wages'}</Text>
 					{values.formTitle.trim() ? <Text textAlign="center" fontWeight="700" fontSize="xs">{values.formTitle}</Text> : null}
-					<Text mt={1} textAlign="center" fontWeight="700" fontSize="9px" textDecoration="underline">WORK NAME at LOCATION ADDRESS</Text>
+					<Text mt={1} textAlign="center" fontWeight="700" fontSize="9px" textDecoration="underline">WORK NAME at ORGANIZATION ADDRESS</Text>
 					<SimpleGrid mt={2} columns={2} fontSize="9px" fontWeight="700">
 						<Text noOfLines={2}>Name of Contractor :- {values.contractorName}</Text>
 						<Text textAlign="right">Period- AUGUST-2026</Text>

@@ -52,6 +52,7 @@ function publicEmployee(employee, role = 'organization') {
 		otherAllowances: value.otherAllowances || '',
 		epfoApplicable: Boolean(value.epfoApplicable),
 		esicApplicable: Boolean(value.esicApplicable),
+		bonusApplicable: value.bonusApplicable !== false,
 		duties: value.duties || '',
 		maternityBenefits: value.maternityBenefits || '',
 		otherInformation: value.otherInformation || '',
@@ -205,9 +206,10 @@ function validateEmployeeInput(input, { partial = false } = {}) {
 			fields[field] = amount;
 		}
 	}
-	for (const field of ['aadhaarConsent', 'epfoApplicable', 'esicApplicable']) {
+	for (const field of ['aadhaarConsent', 'epfoApplicable', 'esicApplicable', 'bonusApplicable']) {
 		if (!partial || input[field] !== undefined) {
-			const value = input[field] === undefined && !partial ? false : input[field];
+			const fallback = field === 'bonusApplicable';
+			const value = input[field] === undefined && !partial ? fallback : input[field];
 			if (typeof value !== 'boolean') throw httpError(400, `${field} must be true or false.`);
 			fields[field] = value;
 		}

@@ -23,6 +23,7 @@ export type EmployeeInput = {
   otherAllowances: string;
   epfoApplicable: boolean;
   esicApplicable: boolean;
+  bonusApplicable: boolean;
   duties: string;
   maternityBenefits: string;
   otherInformation: string;

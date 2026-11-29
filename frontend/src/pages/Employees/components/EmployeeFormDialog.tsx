@@ -138,6 +138,7 @@ function EmployeeFormDialog({
   const [otherAllowances, setOtherAllowances] = useState('');
   const [epfoApplicable, setEpfoApplicable] = useState(false);
   const [esicApplicable, setEsicApplicable] = useState(false);
+  const [bonusApplicable, setBonusApplicable] = useState(true);
   const [duties, setDuties] = useState('');
   const [maternityBenefits, setMaternityBenefits] = useState('');
   const [otherInformation, setOtherInformation] = useState('');
@@ -222,6 +223,7 @@ function EmployeeFormDialog({
     setOtherAllowances(employee?.otherAllowances || '');
     setEpfoApplicable(employee?.epfoApplicable || false);
     setEsicApplicable(employee?.esicApplicable || false);
+    setBonusApplicable(employee ? employee.bonusApplicable !== false : true);
     setDuties(employee?.duties || '');
     setMaternityBenefits(employee?.maternityBenefits || '');
     setOtherInformation(employee?.otherInformation || '');
@@ -311,6 +313,7 @@ function EmployeeFormDialog({
       otherAllowances,
       epfoApplicable,
       esicApplicable,
+      bonusApplicable,
       duties,
       maternityBenefits,
       otherInformation,
@@ -557,9 +560,10 @@ function EmployeeFormDialog({
                     <FormInput label="UAN (if available)" maxLength={30} value={uan} onChange={(event) => setUan(event.target.value)} />
                     <FormInput label="ESIC insurance number" maxLength={30} value={esicNumber} onChange={(event) => setEsicNumber(event.target.value)} />
                   </SimpleGrid>
-                  <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
+                  <SimpleGrid columns={{ base: 1, md: 3 }} spacing={4}>
                     <ToggleField label="EPFO applicable" description="Provident fund deductions apply" isChecked={epfoApplicable} onChange={setEpfoApplicable} />
                     <ToggleField label="ESIC applicable" description="State insurance deductions apply" isChecked={esicApplicable} onChange={setEsicApplicable} />
+                    <ToggleField label="Bonus applicable" description="Bonus on wages applies" isChecked={bonusApplicable} onChange={setBonusApplicable} />
                   </SimpleGrid>
                 </Stack>
               </FormSection>

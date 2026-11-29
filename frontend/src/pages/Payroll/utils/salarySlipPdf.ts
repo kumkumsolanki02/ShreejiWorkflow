@@ -104,7 +104,7 @@ export function buildSalarySlip(line: PayrollLine, monthYear: string, rates: Sal
   const overtimeRate = round2((dailyWage / (rates.overtimeHoursPerDay || 8)) * rates.overtimeRateMultiplier);
   const overtime = round2(overtimeHours * overtimeRate);
   const bonusBase = rates.bonusWageCeiling > 0 ? Math.min(basic, rates.bonusWageCeiling) : basic;
-  const bonus = round2(bonusBase * (rates.bonusRate / 100));
+  const bonus = line.bonusApplicable !== false ? round2(bonusBase * (rates.bonusRate / 100)) : 0;
   const washingAllowance = round2(basic * (rates.washingAllowanceRate / 100));
   const conveyance = 0;
   const totalAddition = round2(basic + overtime + bonus + washingAllowance + conveyance);

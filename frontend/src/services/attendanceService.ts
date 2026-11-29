@@ -113,6 +113,7 @@ export type PayrollLine = {
   dearnessAllowance?: number;
   epfoApplicable?: boolean;
   esicApplicable?: boolean;
+  bonusApplicable?: boolean;
   currency: string;
   dailySalary: number;
   presentDays: number;
