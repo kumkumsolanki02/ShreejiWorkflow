@@ -1,5 +1,6 @@
 import { Box, Image, SimpleGrid, Text } from '@chakra-ui/react';
 import { FormInput, FormTextarea } from '../../../components/ui';
+import { PREVIEW_AREA, applyAreaClass } from '../../../utils/areaClass';
 import useDocumentSettings from '../hooks/useDocumentSettings';
 import DocumentSettingsLayout, { FormSection, PaperPreview } from './DocumentSettingsLayout';
 import RateHistoryList from './RateHistoryList';
@@ -49,7 +50,7 @@ function WageRegisterSettingsPanel() {
 							))}
 						</SimpleGrid>
 					</Box>
-					{values.note.trim() ? <Text mt={2} fontSize="8.5px">Note:-{values.note}</Text> : null}
+					{values.note.trim() ? <Text mt={2} fontSize="8.5px">Note:-{applyAreaClass(values.note, PREVIEW_AREA)}</Text> : null}
 					<Box mt={3} ml="8%" w="fit-content" textAlign="center" fontSize="8.5px" fontWeight="700">
 						<Box h="34px" display="flex" alignItems="flex-end" justifyContent="center">
 							{values.signatureImage ? <Image src={values.signatureImage} alt="Signature" maxH="34px" maxW="110px" objectFit="contain" /> : null}
@@ -64,7 +65,14 @@ function WageRegisterSettingsPanel() {
 				<FormInput label="Register title" isRequired maxLength={80} value={values.title} onChange={(event) => setField('title', event.target.value)} />
 				<FormInput label="Form reference" maxLength={120} value={values.formTitle} onChange={(event) => setField('formTitle', event.target.value)} />
 				<FormInput label="Name of contractor" isRequired maxLength={200} value={values.contractorName} onChange={(event) => setField('contractorName', event.target.value)} />
-				<FormTextarea label="Footer note" rows={2} maxLength={300} value={values.note} onChange={(event) => setField('note', event.target.value)} />
+				<FormTextarea
+					label="Footer note"
+					rows={2}
+					maxLength={300}
+					value={values.note}
+					helperText="{area} is replaced with the organization's area class letter (A, B, C, …) on each register."
+					onChange={(event) => setField('note', event.target.value)}
+				/>
 			</FormSection>
 			<FormSection title="Rates">
 				<SimpleGrid columns={{ base: 1, sm: 2 }} spacing={4}>

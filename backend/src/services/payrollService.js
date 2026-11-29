@@ -6,6 +6,7 @@ const Overtime = require('../models/Overtime');
 const User = require('../models/User');
 const { PAID_DAY_VALUE, isAttendanceStatus, summarizeAttendance } = require('../utils/attendanceStatus');
 const { countsAttendanceOn } = require('../utils/employeeStatus');
+const { applyAreaClass } = require('../utils/areaClass');
 const { httpError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/validation');
 const { getSettingsFor } = require('./documentSettingsService');
@@ -496,7 +497,7 @@ async function calculateWageRegister(user, options = {}) {
   const [payroll, location, organization, settings] = await Promise.all([
     calculatePayroll(user, { organizationId, locationId: options.locationId, fromDate, toDate }),
     Location.findOne({ _id: options.locationId, organizationId }).lean(),
-    User.findOne({ _id: organizationId, role: 'organization' }).select('organizationName').lean(),
+    User.findOne({ _id: organizationId, role: 'organization' }).select('organizationName area').lean(),
     getSettingsFor('wageRegister', month),
   ]);
   if (!location) throw httpError(404, 'Location not found for this organization.');
@@ -543,7 +544,7 @@ async function calculateWageRegister(user, options = {}) {
       title: settings.title,
       formTitle: settings.formTitle,
       contractorName: settings.contractorName,
-      note: settings.note,
+      note: applyAreaClass(settings.note, organization?.area),
       signatoryCompany: settings.signatoryCompany,
       signatoryTitle: settings.signatoryTitle,
       signatureImage: settings.signatureImage,

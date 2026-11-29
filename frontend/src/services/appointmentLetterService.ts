@@ -1,5 +1,6 @@
 import type { Employee, OrganizationLocation } from '../types';
 import { fitInto, loadSignatureImage } from '../pages/Payroll/utils/wageRegisterExport';
+import { applyAreaClass } from '../utils/areaClass';
 import { finishPdf, type PdfAction } from '../utils/pdfOutput';
 import { loadDocumentSettings, type AppointmentLetterSettings } from './settingsService';
 
@@ -176,14 +177,14 @@ function addAppointmentLetter(
   y += 4;
   y = writeRich(pdf, [
     { text: 'We are pleased to offer you the position of ' },
-    { text: titleOf(employee, location), bold: true },
+    { text: position, bold: true },
     { text: `${shortName ? ` with ${shortName}` : ''} on the following terms and conditions.` },
   ], MARGIN, y, textWidth);
 
   y += 8;
   const joiningDate = employeeJoiningDate || assignedDate || 'To be confirmed';
   const optionalRows: [string, string][] = [
-    ['Salary', settings.salaryText.trim()],
+    ['Salary', applyAreaClass(settings.salaryText.trim(), employee.organizationArea)],
     ['Job Location', jobLocationOf(location)],
     ['Working Hours', settings.workingHours.trim()],
     ['Leave Policy', settings.leavePolicy.trim()],

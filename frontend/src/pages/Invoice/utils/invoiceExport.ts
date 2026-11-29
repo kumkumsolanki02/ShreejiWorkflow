@@ -1,8 +1,19 @@
 import type { CellInput, RowInput } from 'jspdf-autotable';
+import type { InvoiceSettings } from '../../../services/settingsService';
 import { createWorkbook, downloadWorkbook } from '../../../utils/excelOutput';
 import { finishPdf, type PdfAction } from '../../../utils/pdfOutput';
 import { fitInto, loadSignatureImage } from '../../Payroll/utils/wageRegisterExport';
 import { headerLines, invoiceFileName, TABLE_HEADINGS, tableRows, type InvoiceDocument } from './invoiceDocument';
+
+function letterheadAddressLines(settings: InvoiceSettings) {
+	const phone = (settings.phone || '').trim();
+	const lines = (settings.registeredAddress || '').split('\n').map((line) => line.trim()).filter(Boolean);
+	return lines.map((line, index) => {
+		let text = index === 0 ? `Registered address:-${line}` : line;
+		if (index === lines.length - 1 && phone) text += ` Mob-${phone}`;
+		return text;
+	});
+}
 
 export async function exportInvoicePdf(invoice: InvoiceDocument, action: PdfAction = 'download') {
 	const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
@@ -11,9 +22,45 @@ export async function exportInvoicePdf(invoice: InvoiceDocument, action: PdfActi
 	const pageHeight = doc.internal.pageSize.getHeight();
 	const margin = 18;
 	const center = pageWidth / 2;
+	const textWidth = pageWidth - margin * 2;
 	const header = headerLines(invoice);
 	const { rows, summary, words } = tableRows(invoice);
-	let y = 22;
+	const { settings } = invoice;
+	let y = 16;
+
+	const companyName = (settings.companyName || '').trim();
+	const phone = (settings.phone || '').trim();
+	const email = (settings.email || '').trim();
+	if (companyName) {
+		doc.setFont('helvetica', 'bold');
+		doc.setFontSize(16);
+		const fitted = Math.min(16, (16 * textWidth) / Math.max(doc.getTextWidth(companyName), 1));
+		doc.setFontSize(fitted);
+		doc.text(companyName, center, y, { align: 'center' });
+		y += 6;
+	}
+	doc.setFont('helvetica', 'normal');
+	doc.setFontSize(9.5);
+	const addressLines = letterheadAddressLines(settings);
+	addressLines.forEach((line) => {
+		const wrapped = doc.splitTextToSize(line, textWidth) as string[];
+		doc.text(wrapped, center, y, { align: 'center' });
+		y += wrapped.length * 4.6;
+	});
+	if (addressLines.length === 0 && phone) {
+		doc.text(`Mob-${phone}`, center, y, { align: 'center' });
+		y += 4.6;
+	}
+	if (email) {
+		doc.setFontSize(10);
+		doc.text(`Mail to:- ${email}`, center, y + 0.4, { align: 'center' });
+		y += 5;
+	}
+	doc.setLineWidth(0.6);
+	doc.line(margin - 2, y, pageWidth - margin + 2, y);
+	doc.setLineWidth(0.2);
+	doc.line(margin - 2, y + 1, pageWidth - margin + 2, y + 1);
+	y += 8;
 
 	const underlined = (value: string, size: number) => {
 		doc.setFont('helvetica', 'bold');
@@ -85,7 +132,7 @@ export async function exportInvoicePdf(invoice: InvoiceDocument, action: PdfActi
 		y = margin + 6;
 	}
 	const right = pageWidth - margin;
-	const { signatoryCompany, signatoryTitle, signatureImage } = invoice.settings;
+	const { signatoryCompany, signatoryTitle, signatureImage } = settings;
 	doc.setFont('helvetica', 'normal');
 	doc.setFontSize(9);
 	if (signatoryCompany) doc.text(signatoryCompany, right, y, { align: 'right' });
@@ -132,6 +179,26 @@ export async function exportInvoiceExcel(invoice: InvoiceDocument) {
 		row.height = Math.max(18, Math.ceil(value.length / 90) * 15);
 		return row;
 	};
+
+	const letterhead = invoice.settings;
+	const excelAddress = letterheadAddressLines(letterhead);
+	const excelCompany = (letterhead.companyName || '').trim();
+	const excelPhone = (letterhead.phone || '').trim();
+	const excelEmail = (letterhead.email || '').trim();
+	if (excelCompany) {
+		line(excelCompany, 16, { bold: true, align: 'center' }).height = 26;
+	}
+	excelAddress.forEach((text) => line(text, 10, { bold: false, align: 'center' }));
+	if (!excelAddress.length && excelPhone) {
+		line(`Mob-${excelPhone}`, 10, { bold: false, align: 'center' });
+	}
+	if (excelEmail) {
+		line(`Mail to:- ${excelEmail}`, 10, { bold: false, align: 'center' });
+	}
+	const ruleRow = sheet.addRow([]);
+	sheet.mergeCells(ruleRow.number, 1, ruleRow.number, lastColumn);
+	ruleRow.getCell(1).border = { bottom: { style: 'double', color: { argb: 'FF1A1A1A' } } };
+	ruleRow.height = 8;
 
 	line(header.title, 13, { underline: true, align: 'center' });
 	sheet.addRow([]);

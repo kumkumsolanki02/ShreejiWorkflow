@@ -1,5 +1,6 @@
 import { Box, Image, SimpleGrid, Text } from '@chakra-ui/react';
 import { FormInput, FormTextarea } from '../../../components/ui';
+import { PREVIEW_AREA, applyAreaClass } from '../../../utils/areaClass';
 import useDocumentSettings from '../hooks/useDocumentSettings';
 import DocumentSettingsLayout, { FormSection, PaperPreview } from './DocumentSettingsLayout';
 import SignatureUploadField from './SignatureUploadField';
@@ -75,7 +76,7 @@ function AppointmentLetterSettingsPanel() {
 					<Box mt={2}>
 						<PreviewRow label="Date of Joining" value="01-08-2026" />
 						<PreviewRow label="Job Title" value="Waiter / Helper ( Un-Skilled) Food Service" bold />
-						<PreviewRow label="Salary" value={values.salaryText} />
+						<PreviewRow label="Salary" value={applyAreaClass(values.salaryText, PREVIEW_AREA)} />
 						<PreviewRow label="Job Location" value="Location address" />
 						<PreviewRow label="Working Hours" value={values.workingHours} />
 						<PreviewRow label="Leave Policy" value={values.leavePolicy} />
@@ -147,7 +148,7 @@ function AppointmentLetterSettingsPanel() {
 					label="Salary text"
 					maxLength={200}
 					value={values.salaryText}
-					helperText="Printed as the Salary line on every appointment letter."
+					helperText={'{area} is replaced with the organization\'s area class letter (A, B, C, …) on each letter.'}
 					onChange={(event) => setField('salaryText', event.target.value)}
 				/>
 				<SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
