@@ -26,25 +26,26 @@ function LocationWorkspacePage({ organization, location, onBack }: LocationWorks
 	const organizationId = organization.id || organization._id;
 	const missingId = <Text color="red.600">This organization has no valid ID.</Text>;
 	const [isViewingEmployee, setIsViewingEmployee] = useState(false);
-	const workName = location.workName && location.workName !== location.name ? location.workName : '';
+	const locationName = location.workName || location.name;
+	const locationAddress = location.address || location.name;
 
 	return (
 		<Tabs variant="unstyled" isLazy>
 			<Stack spacing={5}>
-				<HeaderBreadcrumb display={isViewingEmployee ? 'none' : 'inline-flex'} parent="Locations" current={location.name} onBack={onBack} />
+				<HeaderBreadcrumb display={isViewingEmployee ? 'none' : 'inline-flex'} parent="Locations" current={locationName} onBack={onBack} />
 
 				<HeaderCard
 					display={isViewingEmployee ? 'none' : 'block'}
-					name={location.name}
+					name={locationName}
 					status={location.status}
-					subtitle={[organization.organizationName, workName, organization.email].filter(Boolean).join('  •  ')}
+					subtitle={[locationAddress, organization.email].filter(Boolean).join('  •  ')}
 					art={<SiteArt />}
 					details={(
 						<>
 							<HeaderDetail icon={<BuildingIcon boxSize={3.5} />} label="Organization" value={organization.organizationName} />
 							<HeaderDetail icon={<Text as="span" fontSize="lg" fontWeight="700" lineHeight="1">#</Text>} label="PO number" value={location.opNumber} />
 							<HeaderDetail icon={<PeopleIcon boxSize={3.5} />} label="Designation" value={location.designation} capitalize />
-							<HeaderDetail icon={<MapPinIcon boxSize={3.5} />} label="Address" value={location.address} />
+							<HeaderDetail icon={<MapPinIcon boxSize={3.5} />} label="Address" value={locationAddress} />
 						</>
 					)}
 					footer={(
@@ -111,7 +112,7 @@ function LocationWorkspacePage({ organization, location, onBack }: LocationWorks
 
 				<TabPanels>
 					<TabPanel p={0}>
-						{organizationId ? <OrganizationEmployeesPage organizationId={organizationId} organizationName={location.name} location={location} onViewingChange={setIsViewingEmployee} /> : missingId}
+						{organizationId ? <OrganizationEmployeesPage organizationId={organizationId} organizationName={locationName} location={location} onViewingChange={setIsViewingEmployee} /> : missingId}
 					</TabPanel>
 					<TabPanel p={0}>
 						{organizationId ? <AttendanceRegisterGrid organizationId={organizationId} locationId={location.id} /> : missingId}
