@@ -397,6 +397,7 @@ function publicSetup(setup, location, settings, orgAddress = '') {
     gstLabel: setup.gstLabel || 'IGST',
     gstRate: setup.gstRate ?? 18,
     firstRaBillNo: setup.firstRaBillNo || 1,
+    firstInvoiceSeq: setup.firstInvoiceSeq || 1,
     items: (setup.items || []).map((item) => ({
       description: item.description,
       unit: item.unit || '',
@@ -445,6 +446,7 @@ async function loadSetup(location) {
     gstLabel: 'IGST',
     gstRate: 18,
     firstRaBillNo: 1,
+    firstInvoiceSeq: 1,
     autoLabour: true,
     serviceCharge: true,
     overheadCharge: true,
@@ -529,6 +531,7 @@ async function saveInvoiceSetup(user, organizationId, locationId, input = {}) {
     gstLabel: text(input.gstLabel, 'Tax label', 20) || 'IGST',
     gstRate: round(number(input.gstRate, 'Tax rate', { max: 100, fallback: 18 })),
     firstRaBillNo: Math.round(number(input.firstRaBillNo, 'First RA bill number', { min: 1, max: 100000, fallback: 1 })),
+    firstInvoiceSeq: Math.round(number(input.firstInvoiceSeq, 'First invoice number', { min: 1, max: 10000000, fallback: 1 })),
     autoLabour: input.autoLabour !== false,
     serviceCharge: input.serviceCharge !== false,
     overheadCharge: input.overheadCharge !== false,
@@ -565,23 +568,37 @@ function periodOf(month) {
   };
 }
 
-/** Calendar year as 2 digits — e.g. 2026 → "26". Used in invoice numbers like AMC/26/01. */
+/**
+ * Indian financial year key from an ISO date — April–March.
+ * e.g. 2026-03-15 → "25-26", 2026-04-01 → "26-27". Used in numbers like AMC/26-27/01.
+ */
 function invoiceYearOf(isoValue) {
-  return String(Number(String(isoValue).slice(0, 4)) || new Date().getFullYear()).slice(-2);
+  const raw = String(isoValue || '').slice(0, 10);
+  const year = Number(raw.slice(0, 4)) || new Date().getFullYear();
+  const month = Number(raw.slice(5, 7)) || (new Date().getMonth() + 1);
+  const startYear = month >= 4 ? year : year - 1;
+  return `${String(startYear).slice(-2)}-${String(startYear + 1).slice(-2)}`;
 }
 
-function formatInvoiceNumber(prefix, year, seq) {
-  return `${prefix}/${year}/${String(seq).padStart(2, '0')}`;
+function formatInvoiceNumber(prefix, financialYear, seq) {
+  const padded = seq >= 100 ? String(seq) : String(seq).padStart(2, '0');
+  return `${prefix}/${financialYear}/${padded}`;
 }
 
-/** Next invoice seq for the calendar year — one global series across every organization and location. */
-async function nextInvoiceSeq(invoiceYear, settings, excludeId) {
-  const year = String(invoiceYear);
+/**
+ * Next invoice seq for the financial year — one global series (unique numbers).
+ * Seed comes from the location Invoice setup (`firstInvoiceSeq`), so admins can jump to e.g. 500.
+ */
+async function nextInvoiceSeq(financialYear, setup, excludeId) {
+  const fy = String(financialYear);
+  const startYear = fy.includes('-') ? fy.slice(0, 2) : fy;
+  const fyPattern = fy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const filter = {
     $or: [
-      { financialYear: year },
-      { financialYear: new RegExp(`^${year}-`) }, // older FY keys like 26-27
-      { invoiceNumber: new RegExp(`/${year}/\\d+\\s*$`) },
+      { financialYear: fy },
+      { financialYear: startYear }, // older calendar-year style "26"
+      { invoiceNumber: new RegExp(`/${fyPattern}/\\d+\\s*$`) },
+      { invoiceNumber: new RegExp(`/${startYear}/\\d+\\s*$`) },
     ],
   };
   if (excludeId) filter._id = { $ne: excludeId };
@@ -593,7 +610,7 @@ async function nextInvoiceSeq(invoiceYear, settings, excludeId) {
     const fromNumber = trailing ? Number(trailing[1]) : 0;
     maxSeq = Math.max(maxSeq, fromField, fromNumber);
   }
-  const start = Math.max(1, Math.round(Number(settings.startNumber) || 1));
+  const start = Math.max(1, Math.round(Number(setup?.firstInvoiceSeq) || 1));
   return maxSeq >= start ? maxSeq + 1 : start;
 }
 
@@ -807,7 +824,7 @@ async function previewInvoice(user, organizationId, locationId, query = {}) {
   const today = new Date().toISOString().slice(0, 10);
   const invoiceYear = invoiceYearOf(today);
   const [seq, raBillNo] = saved ? [saved.invoiceSeq, saved.raBillNo] : await Promise.all([
-    nextInvoiceSeq(invoiceYear, settings),
+    nextInvoiceSeq(invoiceYear, setup),
     nextRaBillNo(location, setup),
   ]);
   const items = computedItems(setup, lines, settings, period.month);
@@ -871,7 +888,7 @@ async function saveInvoice(user, organizationId, locationId, month, input = {}) 
     const trailing = invoiceNumber.match(/(\d+)\s*$/);
     invoiceSeq = trailing ? Number(trailing[1]) : 0;
   } else {
-    invoiceSeq = await nextInvoiceSeq(invoiceYear, settings, existing?._id);
+    invoiceSeq = await nextInvoiceSeq(invoiceYear, setup, existing?._id);
     invoiceNumber = formatInvoiceNumber(settings.invoicePrefix, invoiceYear, invoiceSeq);
   }
   // Global uniqueness — one continuous series across all organizations.
