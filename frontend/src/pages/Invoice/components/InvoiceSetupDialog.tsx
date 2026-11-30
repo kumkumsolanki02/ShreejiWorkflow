@@ -99,6 +99,7 @@ function toInput(setup: InvoiceSetup): InvoiceSetupInput {
 		gstLabel: setup.gstLabel,
 		gstRate: setup.gstRate,
 		firstRaBillNo: setup.firstRaBillNo,
+		firstInvoiceSeq: setup.firstInvoiceSeq || 1,
 		autoLabour: setup.autoLabour,
 		serviceCharge: setup.serviceCharge !== false,
 		overheadCharge: setup.overheadCharge !== false,
@@ -226,10 +227,18 @@ function InvoiceSetupDialog({ isOpen, organizationId, locationId, setup, skillCa
 							<FormInput label="SAP PO" maxLength={60} placeholder={setup.defaultSapPo || '5200076637'} value={values.sapPo} helperText={autoHelp(values.sapPo, setup.defaultSapPo, "location's PO number")} onChange={(event) => setField('sapPo', event.target.value)} />
 							<FormInput label="Vendor code" maxLength={40} placeholder={setup.defaultVendorCode} value={values.vendorCode} helperText={autoHelp(values.vendorCode, setup.defaultVendorCode, 'Settings → Invoice')} onChange={(event) => setField('vendorCode', event.target.value)} />
 							<FormInput label="Footer note (left bottom)" maxLength={200} placeholder="Bill to -60070438" value={values.billToNote} onChange={(event) => setField('billToNote', event.target.value)} />
-							<SimpleGrid columns={3} spacing={3}>
+							<SimpleGrid columns={{ base: 2, md: 4 }} spacing={3}>
 								<FormInput label="Tax" maxLength={20} value={values.gstLabel} onChange={(event) => setField('gstLabel', event.target.value)} />
 								<FormInput label="Tax %" type="number" min={0} max={100} step="0.01" value={values.gstRate} onChange={(event) => setField('gstRate', Number(event.target.value))} />
 								<FormInput label="First RA bill no." type="number" min={1} value={values.firstRaBillNo} onChange={(event) => setField('firstRaBillNo', Number(event.target.value))} />
+								<FormInput
+									label="First invoice no."
+									type="number"
+									min={1}
+									value={values.firstInvoiceSeq}
+									helperText="Manual seed for AMC/FY/… e.g. 500. Each new invoice is +1 in the financial year."
+									onChange={(event) => setField('firstInvoiceSeq', Number(event.target.value))}
+								/>
 							</SimpleGrid>
 						</SimpleGrid>
 

@@ -70,6 +70,8 @@ export type InvoiceSetup = {
 	gstLabel: string;
 	gstRate: number;
 	firstRaBillNo: number;
+	/** Starting invoice sequence for this location (e.g. 500 → AMC/26-27/500, then 501…). */
+	firstInvoiceSeq: number;
 	autoLabour: boolean;
 	/** When false, this location omits service charge even if Settings → Invoice has a rate. */
 	serviceCharge: boolean;

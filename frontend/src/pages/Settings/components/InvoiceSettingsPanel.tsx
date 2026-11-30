@@ -89,8 +89,8 @@ function InvoiceSettingsPanel() {
 				<FormInput label="Name of party" isRequired maxLength={200} value={values.partyName} onChange={(event) => setField('partyName', event.target.value)} />
 				<SimpleGrid columns={{ base: 1, sm: 3 }} spacing={4}>
 					<FormInput label="Vendor code" maxLength={40} value={values.vendorCode} helperText="A location can override it." onChange={(event) => setField('vendorCode', event.target.value)} />
-					<FormInput label="Invoice prefix" isRequired maxLength={30} value={values.invoicePrefix} helperText="e.g. AMC → AMC/26/01" onChange={(event) => setField('invoicePrefix', event.target.value)} />
-					<FormInput label="First number of the year" type="number" min={1} maxLength={8} value={values.startNumber} helperText="One global series for the calendar year (AMC/26/01, 02, 03…) across every organization and location." onChange={(event) => setField('startNumber', event.target.value)} />
+					<FormInput label="Invoice prefix" isRequired maxLength={30} value={values.invoicePrefix} helperText="e.g. AMC → AMC/26-27/01 (Indian financial year April–March)." onChange={(event) => setField('invoicePrefix', event.target.value)} />
+					<FormInput label="First number of the year" type="number" min={1} maxLength={8} value={values.startNumber} helperText="Fallback only. Prefer First invoice no. in each location’s Invoice setup — that seed +1s per bill in the financial year." onChange={(event) => setField('startNumber', event.target.value)} />
 				</SimpleGrid>
 			</FormSection>
 			<FormSection title="Rate calculation">

@@ -30,6 +30,8 @@ const invoiceSetupSchema = new mongoose.Schema(
     gstLabel: { type: String, trim: true, maxlength: 20, default: 'IGST' },
     gstRate: { type: Number, min: 0, max: 100, default: 18 },
     firstRaBillNo: { type: Number, min: 1, default: 1 },
+    /** Seed for this location’s invoice sequence (AMC/FY/NN). Next bill uses max(last, this) + 1 within the financial year. */
+    firstInvoiceSeq: { type: Number, min: 1, default: 1 },
     autoLabour: { type: Boolean, default: true },
     /** When false, this location's invoice omits service charge even if Settings → Invoice has a rate. */
     serviceCharge: { type: Boolean, default: true },
