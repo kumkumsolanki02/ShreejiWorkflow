@@ -12,6 +12,7 @@ import {
   Tooltip,
   VStack,
 } from '@chakra-ui/react';
+import mainLogo from '../../assets/mainlogo.png';
 import type { UserRole } from '../../types';
 import { BuildingIcon, PeopleIcon, WalletIcon } from '../ui';
 import DeveloperContact from './DeveloperContact';
@@ -91,7 +92,7 @@ function DashboardSidebar({ activeTab, onSelectTab, onNavigate, userName, role }
       sx={{ scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } }}
     >
       <HStack h="72px" px={5} spacing={3} flexShrink={0}>
-        <Image src="/logo.png" alt="Shreeji Caretaker" boxSize="60px" objectFit="contain" flexShrink={0} />
+        <Image src={mainLogo} alt="Shreeji Caretaker" boxSize="60px" objectFit="contain" flexShrink={0} borderRadius="md" />
         <Box minW={0}>
           <Text fontSize="md" fontWeight="800" color="slate.900" lineHeight="1.2" letterSpacing="-0.01em">Shreeji Caretaker</Text>
           <Text fontSize="xs" color="slate.500">People management</Text>

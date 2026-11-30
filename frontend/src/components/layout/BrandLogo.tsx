@@ -1,4 +1,5 @@
 import { Box, HStack, Image, Text, type ImageProps } from '@chakra-ui/react';
+import mainLogo from '../../assets/mainlogo.png';
 
 type BrandLogoProps = {
   compact?: boolean;
@@ -9,7 +10,7 @@ type BrandLogoProps = {
 export function BrandMark(props: ImageProps) {
   return (
     <Image
-      src="/logo.png"
+      src={mainLogo}
       alt="Shreeji Caretaker"
       objectFit="contain"
       aria-hidden="true"
