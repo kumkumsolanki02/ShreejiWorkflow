@@ -31,6 +31,23 @@ const invoiceSetupSchema = new mongoose.Schema(
     gstRate: { type: Number, min: 0, max: 100, default: 18 },
     firstRaBillNo: { type: Number, min: 1, default: 1 },
     autoLabour: { type: Boolean, default: true },
+    /** When false, this location's invoice omits service charge even if Settings → Invoice has a rate. */
+    serviceCharge: { type: Boolean, default: true },
+    /** When false, this location's invoice omits contractor profit / overhead even if Settings → Invoice has a rate. */
+    overheadCharge: { type: Boolean, default: true },
+    /** YYYY-MM from which the current serviceCharge / overheadCharge flags apply. */
+    chargesEffectiveFrom: { type: String, trim: true, maxlength: 7, default: '' },
+    /** Earlier on/off periods so old invoice months keep the flags that were valid then. */
+    chargeHistory: {
+      type: [{
+        serviceCharge: { type: Boolean, default: true },
+        overheadCharge: { type: Boolean, default: true },
+        fromMonth: { type: String, trim: true, maxlength: 7, default: '' },
+        toMonth: { type: String, trim: true, maxlength: 7, default: '' },
+        changedAt: { type: Date, default: Date.now },
+      }],
+      default: [],
+    },
     /** @deprecated Prefer labourLayout. Kept so older setups still load. */
     rateBreakup: { type: Boolean, default: true },
     /**

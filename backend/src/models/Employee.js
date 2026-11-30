@@ -6,7 +6,7 @@ const employeeSchema = new mongoose.Schema(
     locationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Location', default: null },
     locationAssignedAt: { type: Date, default: null },
     name: { type: String, required: true, trim: true, maxlength: 100 },
-    email: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
+    email: { type: String, trim: true, lowercase: true, maxlength: 254, default: '' },
     dateOfBirth: { type: String, trim: true, maxlength: 10, default: '' },
     parentName: { type: String, trim: true, maxlength: 120, default: '' },
     aadhaarNumber: { type: String, trim: true, maxlength: 12, default: '' },
@@ -45,7 +45,11 @@ const employeeSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-employeeSchema.index({ organizationId: 1, email: 1 }, { unique: true });
+// Only filled emails must be unique per organization; blank emails can repeat.
+employeeSchema.index(
+  { organizationId: 1, email: 1 },
+  { unique: true, partialFilterExpression: { email: { $gt: '' } } },
+);
 employeeSchema.index({ organizationId: 1, locationId: 1 });
 employeeSchema.index({ locationId: 1 });
 

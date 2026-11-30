@@ -21,7 +21,7 @@ const FILL_ROWS = 500;
 // Header text is matched by backend/src/services/employeeImportService.js ("*" and "(...)" are ignored).
 const COLUMNS: TemplateColumn[] = [
   { header: 'Name of employee *', width: 26, required: true, help: 'Full name of the employee.', example: 'Ramesh Kumar' },
-  { header: 'Email *', width: 28, required: true, help: 'Must be unique for each employee in the same organization.', example: 'ramesh.kumar@gmail.com' },
+  { header: 'Email', width: 28, help: 'Optional. If filled, must be unique for each employee in the same organization.', example: 'ramesh.kumar@gmail.com' },
   { header: 'Phone number', width: 18, text: true, help: 'At least 7 digits. Country code is optional.', example: '+91 98765 43210' },
   { header: "Father's / Mother's name", width: 24, help: 'Shown on the attendance and wage registers.', example: 'Suresh Kumar' },
   { header: 'Date of birth (DD-MM-YYYY)', width: 18, text: true, help: 'Day-month-year, for example 15-08-1990.', example: '15-08-1990' },

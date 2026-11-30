@@ -20,11 +20,79 @@ const SECTIONS = new Set(['service', 'supply']);
 const FREQUENCIES = new Set(['monthly', 'yearly', 'once']);
 const LABOUR_LAYOUTS = new Set(['itemised', 'statutory', 'inclusive']);
 const MAX_ITEMS = 30;
+const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 /** Resolve the per-location labour table format (falls back from older rateBreakup boolean). */
 function labourLayoutOf(setup) {
   if (LABOUR_LAYOUTS.has(setup?.labourLayout)) return setup.labourLayout;
   return setup?.rateBreakup === false ? 'inclusive' : 'itemised';
+}
+
+function currentMonth() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
+}
+
+/** Current on/off flags on the setup document (not month-resolved). */
+function currentChargeFlags(setup) {
+  return {
+    serviceCharge: setup?.serviceCharge !== false,
+    overheadCharge: setup?.overheadCharge !== false,
+  };
+}
+
+/**
+ * Service / overhead on-off that were valid in `month`, using chargeHistory
+ * the same way Settings → Invoice uses rateHistory for %.
+ */
+function resolveChargeFlags(setup, month) {
+  const current = currentChargeFlags(setup);
+  const effectiveFrom = setup?.chargesEffectiveFrom || '';
+  const history = setup?.chargeHistory || [];
+  if (!MONTH_PATTERN.test(month || '')) return current;
+  if (!effectiveFrom || month >= effectiveFrom || !history.length) return current;
+  const covering = [...history].reverse().find((period) => (period.fromMonth || '') <= month && month < period.toMonth);
+  const oldest = [...history].sort((left, right) => (left.fromMonth || '').localeCompare(right.fromMonth || ''))[0];
+  const period = covering || oldest;
+  if (!period) return current;
+  return {
+    serviceCharge: period.serviceCharge !== false,
+    overheadCharge: period.overheadCharge !== false,
+  };
+}
+
+/** Archives previous on/off flags when they change, dated from chargesEffectiveFrom. */
+function chargeHistoryFor(previous, values) {
+  const before = currentChargeFlags(previous || {});
+  const next = {
+    serviceCharge: values.serviceCharge !== false,
+    overheadCharge: values.overheadCharge !== false,
+  };
+  const changed = before.serviceCharge !== next.serviceCharge || before.overheadCharge !== next.overheadCharge;
+  const priorHistory = previous?.chargeHistory || [];
+  if (!changed) {
+    if (!values.chargesEffectiveFrom && priorHistory.length) values.chargesEffectiveFrom = previous.chargesEffectiveFrom || '';
+    return priorHistory;
+  }
+  const previousFrom = previous?.chargesEffectiveFrom || '';
+  const chosen = values.chargesEffectiveFrom && values.chargesEffectiveFrom !== previousFrom
+    ? values.chargesEffectiveFrom
+    : '';
+  values.chargesEffectiveFrom = chosen || currentMonth();
+  if (!MONTH_PATTERN.test(values.chargesEffectiveFrom)) {
+    throw httpError(400, 'Charges effective from must be a valid month.');
+  }
+  // Replacing from a month on or before the previous start never applied, so skip archiving.
+  if (previousFrom && values.chargesEffectiveFrom <= previousFrom) return priorHistory;
+  return [
+    ...priorHistory,
+    {
+      serviceCharge: before.serviceCharge,
+      overheadCharge: before.overheadCharge,
+      fromMonth: previousFrom,
+      toMonth: values.chargesEffectiveFrom,
+      changedAt: new Date(),
+    },
+  ];
 }
 
 function requireAdmin(user) {
@@ -113,13 +181,16 @@ function percent(value) {
 }
 
 /** Contract loadings from Settings → Invoice, applied on top of the employees' wages. */
-function rateRules(settings) {
+function rateRules(settings, options = {}) {
   const epf = percent(settings.epfRate);
   const esic = percent(settings.esicRate);
   const bonus = percent(settings.bonusRate);
-  const service = percent(settings.serviceChargeRate);
+  // Per-location InvoiceSetup flags can turn these off without changing the org rates.
+  const service = options.serviceCharge === false ? 0 : percent(settings.serviceChargeRate);
   // contractorProfitRate is the current field; older settings used overheadRate.
-  const contractorProfit = percent(settings.contractorProfitRate ?? settings.overheadRate);
+  const contractorProfit = options.overheadCharge === false
+    ? 0
+    : percent(settings.contractorProfitRate ?? settings.overheadRate);
   return {
     epf,
     esic,
@@ -340,6 +411,16 @@ function publicSetup(setup, location, settings, orgAddress = '') {
       billMonth: item.billMonth || '',
     })),
     autoLabour: setup.autoLabour !== false,
+    serviceCharge: setup.serviceCharge !== false,
+    overheadCharge: setup.overheadCharge !== false,
+    chargesEffectiveFrom: setup.chargesEffectiveFrom || '',
+    chargeHistory: (setup.chargeHistory || []).map((period) => ({
+      serviceCharge: period.serviceCharge !== false,
+      overheadCharge: period.overheadCharge !== false,
+      fromMonth: period.fromMonth || '',
+      toMonth: period.toMonth || '',
+      changedAt: period.changedAt || null,
+    })),
     labourLayout: labourLayoutOf(setup),
     rateBreakup: labourLayoutOf(setup) === 'itemised',
     labourQtyType: LABOUR_QTY_SOURCES.has(setup.labourQtyType) ? setup.labourQtyType : '',
@@ -365,6 +446,10 @@ async function loadSetup(location) {
     gstRate: 18,
     firstRaBillNo: 1,
     autoLabour: true,
+    serviceCharge: true,
+    overheadCharge: true,
+    chargesEffectiveFrom: '',
+    chargeHistory: [],
     labourLayout: 'itemised',
     rateBreakup: true,
     labourQtyType: '',
@@ -431,6 +516,7 @@ function parseSetupItems(items, autoLabour) {
 async function saveInvoiceSetup(user, organizationId, locationId, input = {}) {
   requireAdmin(user);
   const location = await findLocation(organizationId, locationId);
+  const previous = await InvoiceSetup.findOne({ locationId: location._id }).lean();
   const values = {
     organizationId: location.organizationId,
     locationId: location._id,
@@ -444,6 +530,9 @@ async function saveInvoiceSetup(user, organizationId, locationId, input = {}) {
     gstRate: round(number(input.gstRate, 'Tax rate', { max: 100, fallback: 18 })),
     firstRaBillNo: Math.round(number(input.firstRaBillNo, 'First RA bill number', { min: 1, max: 100000, fallback: 1 })),
     autoLabour: input.autoLabour !== false,
+    serviceCharge: input.serviceCharge !== false,
+    overheadCharge: input.overheadCharge !== false,
+    chargesEffectiveFrom: typeof input.chargesEffectiveFrom === 'string' ? input.chargesEffectiveFrom.trim() : '',
     labourLayout: labourLayoutOf({
       labourLayout: input.labourLayout,
       rateBreakup: input.rateBreakup,
@@ -452,6 +541,10 @@ async function saveInvoiceSetup(user, organizationId, locationId, input = {}) {
     labourQtyType: LABOUR_QTY_SOURCES.has(input.labourQtyType) ? input.labourQtyType : '',
     items: parseSetupItems(input.items, input.autoLabour !== false),
   };
+  if (values.chargesEffectiveFrom && !MONTH_PATTERN.test(values.chargesEffectiveFrom)) {
+    throw httpError(400, 'Charges effective from must be a valid month.');
+  }
+  values.chargeHistory = chargeHistoryFor(previous || {}, values);
   const [setup, settings, orgAddress] = await Promise.all([
     InvoiceSetup.findOneAndUpdate({ locationId: location._id }, { $set: values }, { returnDocument: 'after', upsert: true, runValidators: true }).lean(),
     getDocumentSettings('invoice'),
@@ -661,7 +754,11 @@ function quantityOf(item, stats, rules) {
 }
 
 function computedItems(setup, lines, settings, month) {
-  const rules = rateRules(settings);
+  const charges = resolveChargeFlags(setup, month);
+  const rules = rateRules(settings, {
+    serviceCharge: charges.serviceCharge,
+    overheadCharge: charges.overheadCharge,
+  });
   const layout = labourLayoutOf(setup);
   return sortedItems(effectiveItems(setup, lines, settings, month).flatMap((item) => {
     const stats = groupStats(lines, item.skillCategory || '');
