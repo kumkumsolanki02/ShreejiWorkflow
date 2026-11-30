@@ -1,4 +1,4 @@
-﻿import { CalendarIcon, TimeIcon } from '@chakra-ui/icons';
+﻿import { CalendarIcon, DownloadIcon, TimeIcon } from '@chakra-ui/icons';
 import { Stack, Tab, TabList, TabPanel, TabPanels, Tabs, Text } from '@chakra-ui/react';
 import { useState } from 'react';
 import { BuildingIcon, FileIcon, HeaderBreadcrumb, HeaderCard, HeaderDetail, MapPinIcon, PeopleIcon, SiteArt } from '../../../components/ui';
@@ -8,6 +8,8 @@ import AttendanceHistory from '../../Attendance/components/AttendanceHistory';
 import OrganizationEmployeesPage from './OrganizationEmployeesPage';
 import LocationPayrollPage from '../../Payroll/components/LocationPayrollPage';
 import LocationInvoicePage from '../../Invoice/LocationInvoicePage';
+import LocationGetAllDocumentsPage from './LocationGetAllDocumentsPage';
+
 type LocationWorkspacePageProps = {
 	organization: User;
 	location: OrganizationLocation;
@@ -20,6 +22,7 @@ const workspaceTabs = [
 	{ label: 'Attendance history', icon: <TimeIcon boxSize={3.5} /> },
 	{ label: 'Payroll', icon: <Text as="span" fontSize="sm" fontWeight="700" lineHeight="1">₹</Text> },
 	{ label: 'Invoice', icon: <FileIcon boxSize={4} /> },
+	{ label: 'Get all', icon: <DownloadIcon boxSize={3.5} /> },
 ];
 
 function LocationWorkspacePage({ organization, location, onBack }: LocationWorkspacePageProps) {
@@ -125,6 +128,15 @@ function LocationWorkspacePage({ organization, location, onBack }: LocationWorks
 					</TabPanel>
 					<TabPanel p={0}>
 						{organizationId ? <LocationInvoicePage organizationId={organizationId} locationId={location.id} /> : missingId}
+					</TabPanel>
+					<TabPanel p={0}>
+						{organizationId ? (
+							<LocationGetAllDocumentsPage
+								organizationId={organizationId}
+								locationId={location.id}
+								locationName={locationName}
+							/>
+						) : missingId}
 					</TabPanel>
 				</TabPanels>
 			</Stack>

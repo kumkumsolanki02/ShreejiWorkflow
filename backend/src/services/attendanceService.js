@@ -18,6 +18,7 @@ const {
   periodFromParts,
   readMonthRegister,
 } = require('./attendanceSheetParser');
+const { getSettingsFor } = require('./documentSettingsService');
 
 const MAX_CUSTOM_SYMBOLS = 100;
 const HISTORY_PAGE_SIZE = 10;
@@ -701,9 +702,10 @@ async function getAttendanceRegister(user, input = {}) {
   const organizationId = await getOrganizationId(user, input.organizationId);
 
   const employees = await getLocationEmployees(input.locationId, organizationId);
-  const [location, organization] = await Promise.all([
+  const [location, organization, wageSettings] = await Promise.all([
     Location.findOne({ _id: input.locationId, organizationId }).lean(),
     User.findOne({ _id: organizationId, role: 'organization' }).lean(),
+    getSettingsFor('wageRegister', input.month),
   ]);
   const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
   const fromDate = `${input.month}-01`;
@@ -826,7 +828,12 @@ async function getAttendanceRegister(user, input = {}) {
     month: input.month,
     periodLabel: period.label,
     daysInMonth,
-    contractor: REGISTER_CONTRACTOR,
+    contractor: {
+      ...REGISTER_CONTRACTOR,
+      signatory: wageSettings.signatoryCompany || REGISTER_CONTRACTOR.signatory,
+      signatoryTitle: wageSettings.signatoryTitle || 'MANAGER/PROPRIETOR',
+      signatureImage: wageSettings.signatureImage || '',
+    },
     organizationName: organization?.organizationName || organization?.name || '',
     location: {
       workName: location?.workName || '',

@@ -2,7 +2,7 @@ import type { CellInput, RowInput } from 'jspdf-autotable';
 import type { InvoiceSettings } from '../../../services/settingsService';
 import { createWorkbook, downloadWorkbook } from '../../../utils/excelOutput';
 import { finishPdf, type PdfAction } from '../../../utils/pdfOutput';
-import { fitInto, loadSignatureImage } from '../../Payroll/utils/wageRegisterExport';
+import { drawPdfSignatureBlock, fitInto, loadSignatureImage } from '../../Payroll/utils/wageRegisterExport';
 import { headerLines, invoiceFileName, TABLE_HEADINGS, tableRows, type InvoiceDocument } from './invoiceDocument';
 
 function letterheadAddressLines(settings: InvoiceSettings) {
@@ -108,9 +108,11 @@ export async function exportInvoicePdf(invoice: InvoiceDocument, action: PdfActi
 		bodyRows.push(cells);
 	});
 
+	// Leave room under the table so the e-sign stays on the same page as the invoice body.
+	const signatureBottomReserve = 58;
 	autoTable(doc, {
 		startY: y,
-		margin: { left: margin, right: margin },
+		margin: { left: margin, right: margin, bottom: margin + signatureBottomReserve },
 		theme: 'grid',
 		head: [TABLE_HEADINGS],
 		body: bodyRows,
@@ -126,33 +128,51 @@ export async function exportInvoicePdf(invoice: InvoiceDocument, action: PdfActi
 		},
 	});
 
-	y = ((doc as InstanceType<typeof jsPDF> & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 8;
-	if (y + 45 > pageHeight - margin) {
+	y = ((doc as InstanceType<typeof jsPDF> & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 6;
+	const right = pageWidth - margin;
+	const { signatoryCompany, signatoryTitle, signatureImage } = settings;
+	const signature = await loadSignatureImage(signatureImage);
+
+	const companyLine = signatoryCompany?.trim() || '';
+	const titleLine = signatoryTitle?.trim() || '';
+	const textReserve = (companyLine ? 5 : 0) + (titleLine ? 8 : 0) + 4;
+	let maxWidth = 110;
+	let maxHeight = 42;
+	const available = pageHeight - margin - y;
+
+	// Prefer same page: shrink the image slightly if the leftover space is tight.
+	if (signature && textReserve + maxHeight + 4 > available && available > 24) {
+		const forImage = Math.max(18, available - textReserve - 4);
+		maxHeight = Math.min(maxHeight, forImage);
+		maxWidth = Math.min(maxWidth, forImage * 2.8);
+	} else if (available < 24) {
 		doc.addPage();
 		y = margin + 6;
 	}
-	const right = pageWidth - margin;
-	const { signatoryCompany, signatoryTitle, signatureImage } = settings;
-	doc.setFont('helvetica', 'normal');
-	doc.setFontSize(9);
-	if (signatoryCompany) doc.text(signatoryCompany, right, y, { align: 'right' });
-	const signature = await loadSignatureImage(signatureImage);
-	if (signature) {
-		const fitted = fitInto(signature, 40, 26);
-		doc.addImage(signature.dataUrl, signature.format.toUpperCase(), right - fitted.width - 4, y + 2, fitted.width, fitted.height);
+
+	let signY = y + 1;
+	if (companyLine) {
+		doc.setFont('helvetica', 'bold');
+		doc.setFontSize(9);
+		doc.text(companyLine, right, signY, { align: 'right' });
+		signY += 5;
 	}
+	const signBottom = drawPdfSignatureBlock(doc, {
+		x: right,
+		y: signY,
+		align: 'right',
+		signature,
+		maxWidth,
+		maxHeight,
+		lines: titleLine ? [{ text: titleLine, fontSize: 9 }] : [],
+	});
 	if (invoice.billToNote) {
 		doc.setFont('helvetica', 'bold');
 		doc.setFontSize(10);
-		doc.text(invoice.billToNote, margin, y + 22);
-	}
-	if (signatoryTitle) {
-		doc.setFont('helvetica', 'normal');
-		doc.setFontSize(9);
-		doc.text(signatoryTitle, right - 4, y + 30, { align: 'right' });
+		doc.text(invoice.billToNote, margin, Math.min(signBottom, y + 24));
 	}
 
-	finishPdf(doc, invoiceFileName(invoice, 'pdf'), action);
+	return finishPdf(doc, invoiceFileName(invoice, 'pdf'), action);
 }
 
 export async function exportInvoiceExcel(invoice: InvoiceDocument) {

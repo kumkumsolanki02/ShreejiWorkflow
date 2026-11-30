@@ -1,6 +1,7 @@
 import type { AttendanceRegister, AttendanceRegisterRow } from '../../../services/attendanceService';
 import { addRowsSheet, createWorkbook, downloadWorkbook } from '../../../utils/excelOutput';
-import { finishPdf, type PdfAction } from '../../../utils/pdfOutput';
+import { finishPdfBlob, rotateLandscapeToPortraitA4, type PdfAction } from '../../../utils/pdfOutput';
+import { drawPdfSignatureBlock, loadSignatureImage } from '../../Payroll/utils/wageRegisterExport';
 
 const TITLE = 'Register of Attendance';
 const SUBTITLE = '(rule 78 (1) (a) (i)) FORM XVI';
@@ -136,21 +137,30 @@ export async function exportRegisterPdf(register: AttendanceRegister, action: Pd
   });
 
   const tableEnd = (document as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 60;
-  let footerY = tableEnd + 18;
-  if (footerY > pageHeight - 12) {
-    document.addPage();
-    footerY = 30;
-  }
+  let footerY = tableEnd + 14;
   if (!plain) {
-    document.setFont('helvetica', 'bold');
-    document.setFontSize(9);
-    document.text(`FOR:- ${register.contractor.signatory}`, margin + 4, footerY);
-    document.setFont('helvetica', 'normal');
-    document.setFontSize(8);
-    document.text('MANAGER/PROPRIETOR', margin + 4, footerY + 5);
+    const signature = await loadSignatureImage(register.contractor.signatureImage || '');
+    const blockHeight = signature ? 58 : 16;
+    if (footerY + blockHeight > pageHeight - 10) {
+      document.addPage();
+      footerY = 24;
+    }
+    drawPdfSignatureBlock(document, {
+      x: margin + 4,
+      y: footerY,
+      align: 'left',
+      signature,
+      maxWidth: 110,
+      maxHeight: 42,
+      lines: [
+        { text: `FOR:- ${register.contractor.signatory}`, bold: true, fontSize: 9 },
+        { text: register.contractor.signatoryTitle || 'MANAGER/PROPRIETOR', fontSize: 8 },
+      ],
+    });
   }
 
-  finishPdf(document, `${fileBaseName(register, filePrefix)}.pdf`, action);
+  const portrait = await rotateLandscapeToPortraitA4(document.output('blob'));
+  return finishPdfBlob(portrait, `${fileBaseName(register, filePrefix)}.pdf`, action);
 }
 
 export async function exportRegisterExcel(register: AttendanceRegister, { filePrefix, plain = false }: RegisterExportOptions = {}) {

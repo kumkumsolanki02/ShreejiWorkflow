@@ -1,6 +1,6 @@
 import type { WageRegisterResponse, WageRegisterRow } from '../../../services/attendanceService';
 import { createWorkbook, downloadWorkbook } from '../../../utils/excelOutput';
-import { finishPdf, type PdfAction } from '../../../utils/pdfOutput';
+import { finishPdfBlob, rotateLandscapeToPortraitA4, type PdfAction } from '../../../utils/pdfOutput';
 
 export function formatRegisterNumber(value: number, decimals: 'auto' | 0 | 2 = 'auto') {
 	if (decimals === 0) return String(Math.round(value));
@@ -89,7 +89,9 @@ export function registerPoLine(register: WageRegisterResponse) {
 	return poNumber ? `PO No.- ${poNumber}` : '';
 }
 
-type SignatureImage = { dataUrl: string; format: 'png' | 'jpeg'; width: number; height: number };
+export type SignatureImage = { dataUrl: string; format: 'png' | 'jpeg'; width: number; height: number };
+
+type PdfDoc = InstanceType<typeof import('jspdf').jsPDF>;
 
 function readAsDataUrl(blob: Blob) {
 	return new Promise<string>((resolve, reject) => {
@@ -129,6 +131,48 @@ export async function loadSignatureImage(url: string): Promise<SignatureImage | 
 export function fitInto(size: { width: number; height: number }, maxWidth: number, maxHeight: number) {
 	const scale = Math.min(maxWidth / size.width, maxHeight / size.height);
 	return { width: size.width * scale, height: size.height * scale };
+}
+
+/**
+ * Draws e-sign + caption on the same anchor edge so a wide stamp cannot
+ * drift left/right away from "For:- …" / "Proprietor" text.
+ */
+export function drawPdfSignatureBlock(
+	doc: PdfDoc,
+	options: {
+		x: number;
+		y: number;
+		align: 'left' | 'center' | 'right';
+		signature: SignatureImage | null;
+		lines: Array<{ text: string; bold?: boolean; fontSize?: number }>;
+		maxWidth?: number;
+		maxHeight?: number;
+	},
+): number {
+	const maxWidth = options.maxWidth ?? 110;
+	const maxHeight = options.maxHeight ?? 42;
+	const lines = options.lines.filter((line) => line.text.trim());
+	const fitted = options.signature ? fitInto(options.signature, maxWidth, maxHeight) : null;
+
+	let y = options.y;
+	if (fitted && options.signature) {
+		// Pin the stamp to the same edge as the caption (right invoice block = right edges meet).
+		const imageX = options.align === 'left'
+			? options.x
+			: options.align === 'right'
+				? options.x - fitted.width
+				: options.x - fitted.width / 2;
+		doc.addImage(options.signature.dataUrl, options.signature.format.toUpperCase(), imageX, y, fitted.width, fitted.height);
+		y += fitted.height + 4;
+	}
+
+	for (const line of lines) {
+		doc.setFont('helvetica', line.bold ? 'bold' : 'normal');
+		doc.setFontSize(line.fontSize ?? 9.5);
+		doc.text(line.text, options.x, y, { align: options.align });
+		y += (line.fontSize ?? 9.5) * 0.42 + 2.5;
+	}
+	return y;
 }
 
 function hasSignatureBlock(register: WageRegisterResponse) {
@@ -217,31 +261,28 @@ export async function exportWageRegisterPdf(register: WageRegisterResponse, acti
 
 	if (hasSignatureBlock(register)) {
 		const { signatoryCompany, signatoryTitle, signatureImage } = register.header;
-		const blockHeight = 32;
+		const signature = await loadSignatureImage(signatureImage);
+		const blockHeight = signature ? 58 : 16;
 		if (cursor + blockHeight > pageHeight - margin) {
 			doc.addPage();
 			cursor = margin + 4;
 		}
-		const blockCenter = margin + 55;
-		const imageTop = cursor + 2;
-		const signature = await loadSignatureImage(signatureImage);
-		if (signature) {
-			const fitted = fitInto(signature, 50, 16);
-			doc.addImage(signature.dataUrl, signature.format.toUpperCase(), blockCenter - fitted.width / 2, imageTop + 16 - fitted.height, fitted.width, fitted.height);
-		}
-		let lineY = imageTop + 22;
-		doc.setFontSize(9.5);
-		if (signatoryCompany?.trim()) {
-			doc.setFont('helvetica', 'bold');
-			doc.text(signatoryCompany.trim(), blockCenter, lineY, { align: 'center' });
-			lineY += 5;
-		}
-		if (signatoryTitle?.trim()) {
-			doc.setFont('helvetica', 'normal');
-			doc.text(signatoryTitle.trim(), blockCenter, lineY, { align: 'center' });
-		}
+		drawPdfSignatureBlock(doc, {
+			x: margin,
+			y: cursor + 2,
+			align: 'left',
+			signature,
+			maxWidth: 110,
+			maxHeight: 42,
+			lines: [
+				...(signatoryCompany?.trim() ? [{ text: signatoryCompany.trim(), bold: true, fontSize: 9.5 }] : []),
+				...(signatoryTitle?.trim() ? [{ text: signatoryTitle.trim(), fontSize: 9 }] : []),
+			],
+		});
 	}
-	finishPdf(doc, fileName(register, 'pdf'), action);
+
+	const portrait = await rotateLandscapeToPortraitA4(doc.output('blob'));
+	return finishPdfBlob(portrait, fileName(register, 'pdf'), action);
 }
 
 export async function exportWageRegisterExcel(register: WageRegisterResponse) {

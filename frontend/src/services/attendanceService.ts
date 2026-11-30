@@ -492,7 +492,13 @@ export type AttendanceRegister = {
   month: string;
   periodLabel: string;
   daysInMonth: number;
-  contractor: { name: string; address: string; signatory: string };
+  contractor: {
+    name: string;
+    address: string;
+    signatory: string;
+    signatoryTitle?: string;
+    signatureImage?: string;
+  };
   organizationName: string;
   location: { workName: string; name: string; address: string; opNumber: string };
   rows: AttendanceRegisterRow[];

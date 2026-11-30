@@ -1,6 +1,6 @@
 import type { BankPaymentRow } from '../../../services/attendanceService';
 import type { BankLetterSettings } from '../../../services/settingsService';
-import { fitInto, loadSignatureImage } from '../../Payroll/utils/wageRegisterExport';
+import { drawPdfSignatureBlock, fitInto, loadSignatureImage } from '../../Payroll/utils/wageRegisterExport';
 import { createWorkbook, downloadWorkbook } from '../../../utils/excelOutput';
 import { finishPdf, type PdfAction } from '../../../utils/pdfOutput';
 
@@ -155,21 +155,17 @@ export async function exportBankLetterPdf(details: BankLetterDetails, action: Pd
 	}
 
 	const signature = await loadSignatureImage(letter.signatureImage);
-	if (signature) {
-		const fitted = fitInto(signature, 45, 16);
-		doc.addImage(signature.dataUrl, signature.format.toUpperCase(), margin, y + 1, fitted.width, fitted.height);
-		y += 18;
-	} else {
-		y += 14;
-	}
-	doc.setFont('helvetica', 'bold');
-	doc.setFontSize(9);
-	signatureLines(letter).forEach((line) => {
-		doc.text(line, margin, y);
-		y += 4.6;
+	drawPdfSignatureBlock(doc, {
+		x: margin,
+		y: y + 1,
+		align: 'left',
+		signature,
+		maxWidth: 110,
+		maxHeight: 42,
+		lines: signatureLines(letter).map((text) => ({ text, bold: true, fontSize: 9 })),
 	});
 
-	finishPdf(doc, fileName(details, 'pdf'), action);
+	return finishPdf(doc, fileName(details, 'pdf'), action);
 }
 
 export async function exportBankLetterExcel(details: BankLetterDetails) {
