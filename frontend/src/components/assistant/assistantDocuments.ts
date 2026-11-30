@@ -18,7 +18,7 @@ import {
 import { exportPayrollRun } from '../../pages/Payroll/utils/payrollRunExport';
 import { computeTotals } from '../../pages/Invoice/utils/invoiceDocument';
 import { exportInvoiceExcel, exportInvoicePdf } from '../../pages/Invoice/utils/invoiceExport';
-import { getInvoicePreview, logInvoiceActivity } from '../../services/invoiceService';
+import { getInvoicePreview, logInvoiceActivity, saveInvoice } from '../../services/invoiceService';
 import { addRowsSheet, addTableSheet, createWorkbook, downloadWorkbook } from '../../utils/excelOutput';
 import { finishPdf } from '../../utils/pdfOutput';
 
@@ -162,13 +162,22 @@ async function downloadBankInvoice(document: AssistantDocument) {
   }, format);
 }
 
-/** Prints the saved invoice exactly as on the location's invoice page. */
+/** Saves the draft invoice when missing, then exports it like the location invoice page. */
 async function downloadClientInvoice(document: AssistantDocument) {
   const { format, month, organizationId, locationId } = document;
   if (!organizationId || !locationId) throw new Error('Location is required for this document.');
   const preview = await getInvoicePreview(organizationId, locationId, month);
-  const { invoice, setup, settings, period } = preview;
-  if (!invoice) throw new EmptyDocumentError('यह invoice अभी save नहीं हुआ है।');
+  const { setup, settings, period } = preview;
+  let invoice = preview.invoice;
+  if (!invoice) {
+    if (!preview.items.length) throw new EmptyDocumentError('इस महीने का कोई invoice data नहीं मिला।');
+    invoice = await saveInvoice(organizationId, locationId, month, {
+      invoiceNumber: preview.suggested.invoiceNumber,
+      invoiceDate: preview.suggested.invoiceDate,
+      raBillNo: preview.suggested.raBillNo,
+      items: preview.items,
+    });
+  }
   const exportDocument = {
     settings,
     period,

@@ -104,7 +104,7 @@ export function buildSalarySlip(line: PayrollLine, monthYear: string, rates: Sal
   const overtimeRate = round2((dailyWage / (rates.overtimeHoursPerDay || 8)) * rates.overtimeRateMultiplier);
   const overtime = round2(overtimeHours * overtimeRate);
   const bonusBase = rates.bonusWageCeiling > 0 ? Math.min(basic, rates.bonusWageCeiling) : basic;
-  const bonus = round2(bonusBase * (rates.bonusRate / 100));
+  const bonus = line.bonusApplicable !== false ? round2(bonusBase * (rates.bonusRate / 100)) : 0;
   const washingAllowance = round2(basic * (rates.washingAllowanceRate / 100));
   const conveyance = 0;
   const totalAddition = round2(basic + overtime + bonus + washingAllowance + conveyance);
@@ -269,9 +269,9 @@ export async function downloadSalarySlipsPdf(lines: PayrollLine[], fromDate: str
     if (company.signatoryLabel) pdf.text(company.signatoryLabel, PAGE_WIDTH / 2 + 10, signY);
     const lineStart = PAGE_WIDTH / 2 + 10 + signatoryWidth;
     if (signature) {
-      const fitted = fitInto(signature, Math.min(40, PAGE_WIDTH - LEFT - lineStart), 14);
-      const imageX = (lineStart + PAGE_WIDTH - LEFT) / 2 - fitted.width / 2;
-      pdf.addImage(signature.dataUrl, signature.format.toUpperCase(), imageX, signY - fitted.height, fitted.width, fitted.height);
+      const fitted = fitInto(signature, Math.min(72, PAGE_WIDTH - LEFT - lineStart), 26);
+      const imageX = lineStart + (PAGE_WIDTH - LEFT - lineStart - fitted.width) / 2;
+      pdf.addImage(signature.dataUrl, signature.format.toUpperCase(), imageX, signY - fitted.height - 1, fitted.width, fitted.height);
     }
     pdf.setLineWidth(0.2);
     pdf.line(lineStart, signY + 0.5, PAGE_WIDTH - LEFT, signY + 0.5);

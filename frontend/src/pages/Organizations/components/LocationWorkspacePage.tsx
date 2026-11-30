@@ -1,4 +1,4 @@
-﻿import { CalendarIcon, TimeIcon } from '@chakra-ui/icons';
+﻿import { CalendarIcon, DownloadIcon, TimeIcon } from '@chakra-ui/icons';
 import { Stack, Tab, TabList, TabPanel, TabPanels, Tabs, Text } from '@chakra-ui/react';
 import { useState } from 'react';
 import { BuildingIcon, FileIcon, HeaderBreadcrumb, HeaderCard, HeaderDetail, MapPinIcon, PeopleIcon, SiteArt } from '../../../components/ui';
@@ -8,6 +8,8 @@ import AttendanceHistory from '../../Attendance/components/AttendanceHistory';
 import OrganizationEmployeesPage from './OrganizationEmployeesPage';
 import LocationPayrollPage from '../../Payroll/components/LocationPayrollPage';
 import LocationInvoicePage from '../../Invoice/LocationInvoicePage';
+import LocationGetAllDocumentsPage from './LocationGetAllDocumentsPage';
+
 type LocationWorkspacePageProps = {
 	organization: User;
 	location: OrganizationLocation;
@@ -20,31 +22,33 @@ const workspaceTabs = [
 	{ label: 'Attendance history', icon: <TimeIcon boxSize={3.5} /> },
 	{ label: 'Payroll', icon: <Text as="span" fontSize="sm" fontWeight="700" lineHeight="1">₹</Text> },
 	{ label: 'Invoice', icon: <FileIcon boxSize={4} /> },
+	{ label: 'Get all', icon: <DownloadIcon boxSize={3.5} /> },
 ];
 
 function LocationWorkspacePage({ organization, location, onBack }: LocationWorkspacePageProps) {
 	const organizationId = organization.id || organization._id;
 	const missingId = <Text color="red.600">This organization has no valid ID.</Text>;
 	const [isViewingEmployee, setIsViewingEmployee] = useState(false);
-	const workName = location.workName && location.workName !== location.name ? location.workName : '';
+	const locationName = location.workName || location.name;
+	const locationAddress = location.address || location.name;
 
 	return (
 		<Tabs variant="unstyled" isLazy>
 			<Stack spacing={5}>
-				<HeaderBreadcrumb display={isViewingEmployee ? 'none' : 'inline-flex'} parent="Locations" current={location.name} onBack={onBack} />
+				<HeaderBreadcrumb display={isViewingEmployee ? 'none' : 'inline-flex'} parent="Locations" current={locationName} onBack={onBack} />
 
 				<HeaderCard
 					display={isViewingEmployee ? 'none' : 'block'}
-					name={location.name}
+					name={locationName}
 					status={location.status}
-					subtitle={[organization.organizationName, workName, organization.email].filter(Boolean).join('  •  ')}
+					subtitle={[locationAddress, organization.email].filter(Boolean).join('  •  ')}
 					art={<SiteArt />}
 					details={(
 						<>
 							<HeaderDetail icon={<BuildingIcon boxSize={3.5} />} label="Organization" value={organization.organizationName} />
 							<HeaderDetail icon={<Text as="span" fontSize="lg" fontWeight="700" lineHeight="1">#</Text>} label="PO number" value={location.opNumber} />
 							<HeaderDetail icon={<PeopleIcon boxSize={3.5} />} label="Designation" value={location.designation} capitalize />
-							<HeaderDetail icon={<MapPinIcon boxSize={3.5} />} label="Address" value={location.address} />
+							<HeaderDetail icon={<MapPinIcon boxSize={3.5} />} label="Address" value={locationAddress} />
 						</>
 					)}
 					footer={(
@@ -111,7 +115,7 @@ function LocationWorkspacePage({ organization, location, onBack }: LocationWorks
 
 				<TabPanels>
 					<TabPanel p={0}>
-						{organizationId ? <OrganizationEmployeesPage organizationId={organizationId} organizationName={location.name} location={location} onViewingChange={setIsViewingEmployee} /> : missingId}
+						{organizationId ? <OrganizationEmployeesPage organizationId={organizationId} organizationName={locationName} location={location} onViewingChange={setIsViewingEmployee} /> : missingId}
 					</TabPanel>
 					<TabPanel p={0}>
 						{organizationId ? <AttendanceRegisterGrid organizationId={organizationId} locationId={location.id} /> : missingId}
@@ -124,6 +128,15 @@ function LocationWorkspacePage({ organization, location, onBack }: LocationWorks
 					</TabPanel>
 					<TabPanel p={0}>
 						{organizationId ? <LocationInvoicePage organizationId={organizationId} locationId={location.id} /> : missingId}
+					</TabPanel>
+					<TabPanel p={0}>
+						{organizationId ? (
+							<LocationGetAllDocumentsPage
+								organizationId={organizationId}
+								locationId={location.id}
+								locationName={locationName}
+							/>
+						) : missingId}
 					</TabPanel>
 				</TabPanels>
 			</Stack>

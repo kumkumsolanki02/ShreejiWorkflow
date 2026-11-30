@@ -138,6 +138,7 @@ function EmployeeFormDialog({
   const [otherAllowances, setOtherAllowances] = useState('');
   const [epfoApplicable, setEpfoApplicable] = useState(false);
   const [esicApplicable, setEsicApplicable] = useState(false);
+  const [bonusApplicable, setBonusApplicable] = useState(true);
   const [duties, setDuties] = useState('');
   const [maternityBenefits, setMaternityBenefits] = useState('');
   const [otherInformation, setOtherInformation] = useState('');
@@ -222,6 +223,7 @@ function EmployeeFormDialog({
     setOtherAllowances(employee?.otherAllowances || '');
     setEpfoApplicable(employee?.epfoApplicable || false);
     setEsicApplicable(employee?.esicApplicable || false);
+    setBonusApplicable(employee ? employee.bonusApplicable !== false : true);
     setDuties(employee?.duties || '');
     setMaternityBenefits(employee?.maternityBenefits || '');
     setOtherInformation(employee?.otherInformation || '');
@@ -311,6 +313,7 @@ function EmployeeFormDialog({
       otherAllowances,
       epfoApplicable,
       esicApplicable,
+      bonusApplicable,
       duties,
       maternityBenefits,
       otherInformation,
@@ -357,7 +360,7 @@ function EmployeeFormDialog({
               <FormSection title="Personal details" description="Basic contact information for the employee.">
                 <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
                   <FormInput label="Name of employee" isRequired autoFocus autoComplete="name" maxLength={100} value={name} onChange={(event) => setName(event.target.value)} />
-                  <FormInput label="Email" isRequired type="email" autoComplete="email" maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} />
+                  <FormInput label="Email" type="email" autoComplete="email" maxLength={254} helperText="Optional. Leave blank if the employee has no email." value={email} onChange={(event) => setEmail(event.target.value)} />
                   <FormInput label="Phone number" type="tel" autoComplete="tel" maxLength={30} placeholder="+91 98765 43210" value={phone} onChange={(event) => setPhone(event.target.value)} />
                   <FormInput label="Father's / Mother's name" maxLength={120} value={parentName} onChange={(event) => setParentName(event.target.value)} />
                   <FormInput label="Date of birth" type="date" value={dateOfBirth} onChange={(event) => setDateOfBirth(event.target.value)} />
@@ -557,9 +560,10 @@ function EmployeeFormDialog({
                     <FormInput label="UAN (if available)" maxLength={30} value={uan} onChange={(event) => setUan(event.target.value)} />
                     <FormInput label="ESIC insurance number" maxLength={30} value={esicNumber} onChange={(event) => setEsicNumber(event.target.value)} />
                   </SimpleGrid>
-                  <SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
+                  <SimpleGrid columns={{ base: 1, md: 3 }} spacing={4}>
                     <ToggleField label="EPFO applicable" description="Provident fund deductions apply" isChecked={epfoApplicable} onChange={setEpfoApplicable} />
                     <ToggleField label="ESIC applicable" description="State insurance deductions apply" isChecked={esicApplicable} onChange={setEsicApplicable} />
+                    <ToggleField label="Bonus applicable" description="Bonus on wages applies" isChecked={bonusApplicable} onChange={setBonusApplicable} />
                   </SimpleGrid>
                 </Stack>
               </FormSection>

@@ -21,7 +21,7 @@ const FILL_ROWS = 500;
 // Header text is matched by backend/src/services/employeeImportService.js ("*" and "(...)" are ignored).
 const COLUMNS: TemplateColumn[] = [
   { header: 'Name of employee *', width: 26, required: true, help: 'Full name of the employee.', example: 'Ramesh Kumar' },
-  { header: 'Email *', width: 28, required: true, help: 'Must be unique for each employee in the same organization.', example: 'ramesh.kumar@gmail.com' },
+  { header: 'Email', width: 28, help: 'Optional. If filled, must be unique for each employee in the same organization.', example: 'ramesh.kumar@gmail.com' },
   { header: 'Phone number', width: 18, text: true, help: 'At least 7 digits. Country code is optional.', example: '+91 98765 43210' },
   { header: "Father's / Mother's name", width: 24, help: 'Shown on the attendance and wage registers.', example: 'Suresh Kumar' },
   { header: 'Date of birth (DD-MM-YYYY)', width: 18, text: true, help: 'Day-month-year, for example 15-08-1990.', example: '15-08-1990' },
@@ -43,6 +43,7 @@ const COLUMNS: TemplateColumn[] = [
   { header: 'ESIC insurance number', width: 20, text: true, help: 'Optional. ESIC insurance number (10 digits).', example: '3112345678' },
   { header: 'EPFO applicable (Yes/No)', width: 16, list: YES_NO, help: 'Yes if provident fund deductions apply. Blank means No.', example: 'Yes' },
   { header: 'ESIC applicable (Yes/No)', width: 16, list: YES_NO, help: 'Yes if state insurance deductions apply. Blank means No.', example: 'Yes' },
+  { header: 'Bonus applicable (Yes/No)', width: 16, list: YES_NO, help: 'Yes if bonus on wages applies. Blank means No.', example: 'Yes' },
   { header: 'Bank name', width: 20, help: 'Fill all five bank columns, or leave all five blank.', example: 'State Bank of India' },
   { header: 'Branch', width: 18, help: 'Bank branch.', example: 'Navrangpura' },
   { header: 'Account holder', width: 22, help: 'Name on the bank account.', example: 'Ramesh Kumar' },
@@ -77,6 +78,7 @@ const SECOND_EXAMPLE: Record<string, string> = {
   'ESIC insurance number': '3198765432',
   'EPFO applicable (Yes/No)': 'Yes',
   'ESIC applicable (Yes/No)': 'No',
+  'Bonus applicable (Yes/No)': 'Yes',
   'Bank name': 'Bank of Baroda',
   'Branch': 'Alkapuri',
   'Account holder': 'Sunita Patel',

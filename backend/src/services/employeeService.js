@@ -52,6 +52,7 @@ function publicEmployee(employee, role = 'organization') {
 		otherAllowances: value.otherAllowances || '',
 		epfoApplicable: Boolean(value.epfoApplicable),
 		esicApplicable: Boolean(value.esicApplicable),
+		bonusApplicable: value.bonusApplicable !== false,
 		duties: value.duties || '',
 		maternityBenefits: value.maternityBenefits || '',
 		otherInformation: value.otherInformation || '',
@@ -205,9 +206,10 @@ function validateEmployeeInput(input, { partial = false } = {}) {
 			fields[field] = amount;
 		}
 	}
-	for (const field of ['aadhaarConsent', 'epfoApplicable', 'esicApplicable']) {
+	for (const field of ['aadhaarConsent', 'epfoApplicable', 'esicApplicable', 'bonusApplicable']) {
 		if (!partial || input[field] !== undefined) {
-			const value = input[field] === undefined && !partial ? false : input[field];
+			const fallback = field === 'bonusApplicable';
+			const value = input[field] === undefined && !partial ? fallback : input[field];
 			if (typeof value !== 'boolean') throw httpError(400, `${field} must be true or false.`);
 			fields[field] = value;
 		}
@@ -244,9 +246,6 @@ function validateEmployeeInput(input, { partial = false } = {}) {
 	}
 	if (fields.name && fields.name.length > 100) {
 		throw httpError(400, 'Employee name must be 100 characters or fewer.');
-	}
-	if ((!partial || fields.email !== undefined) && !fields.email) {
-		throw httpError(400, 'Employee email is required.');
 	}
 	if (fields.email && (fields.email.length > 254 || !validateEmail(fields.email))) {
 		throw httpError(400, 'Enter a valid employee email address.');
@@ -496,10 +495,10 @@ async function assignEmployees(user, input = {}) {
 	}
 
 	const unassignedEmployees = employees.filter((employee) => !employee.organizationId);
-	const emailSet = new Set(unassignedEmployees.map(({ email }) => email));
-	if (emailSet.size !== unassignedEmployees.length) throw httpError(409, 'Selected employees contain duplicate email addresses.');
-	const existingEmployees = emailSet.size > 0
-		? await Employee.countDocuments({ organizationId, email: { $in: [...emailSet] } })
+	const emails = unassignedEmployees.map(({ email }) => email).filter(Boolean);
+	if (new Set(emails).size !== emails.length) throw httpError(409, 'Selected employees contain duplicate email addresses.');
+	const existingEmployees = emails.length > 0
+		? await Employee.countDocuments({ organizationId, email: { $in: emails } })
 		: 0;
 	if (existingEmployees > 0) {
 		throw httpError(409, 'An employee with one of these email addresses already belongs to this organization.');
@@ -549,9 +548,11 @@ async function transferEmployees(user, input = {}) {
 
 	const movingIn = employees.filter((employee) => String(employee.organizationId) !== String(organizationId));
 	if (movingIn.length > 0) {
-		const emails = movingIn.map(({ email }) => email);
+		const emails = movingIn.map(({ email }) => email).filter(Boolean);
 		if (new Set(emails).size !== emails.length) throw httpError(409, 'Selected employees contain duplicate email addresses.');
-		const conflict = await Employee.findOne({ organizationId, email: { $in: emails }, _id: { $nin: employeeIds } }).select('email');
+		const conflict = emails.length
+			? await Employee.findOne({ organizationId, email: { $in: emails }, _id: { $nin: employeeIds } }).select('email')
+			: null;
 		if (conflict) throw httpError(409, `An employee with the email ${conflict.email} already belongs to ${organization.organizationName || 'this organization'}.`);
 	}
 	if (joinedOn) requireJoinedBeforeLocation(employees, joinedOn);

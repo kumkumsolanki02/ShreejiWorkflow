@@ -51,6 +51,14 @@ export type InvoiceSetupItem = {
 
 export type BillingFrequency = 'monthly' | 'yearly' | 'once';
 
+export type ChargeHistoryPeriod = {
+	serviceCharge: boolean;
+	overheadCharge: boolean;
+	fromMonth: string;
+	toMonth: string;
+	changedAt: string | null;
+};
+
 export type InvoiceSetup = {
 	saved: boolean;
 	workTitle: string;
@@ -63,6 +71,14 @@ export type InvoiceSetup = {
 	gstRate: number;
 	firstRaBillNo: number;
 	autoLabour: boolean;
+	/** When false, this location omits service charge even if Settings → Invoice has a rate. */
+	serviceCharge: boolean;
+	/** When false, this location omits contractor profit / overhead even if Settings → Invoice has a rate. */
+	overheadCharge: boolean;
+	/** YYYY-MM from which the current serviceCharge / overheadCharge flags apply. */
+	chargesEffectiveFrom: string;
+	/** Earlier on/off periods used when previewing older invoice months. */
+	chargeHistory: ChargeHistoryPeriod[];
 	/**
 	 * Per-location labour table format:
 	 * - itemised: separate wage / EPF / ESIC / bonus / contractor profit / service rows
@@ -81,7 +97,7 @@ export type InvoiceSetup = {
 	defaultSapPo: string;
 };
 
-export type InvoiceSetupInput = Omit<InvoiceSetup, 'saved' | 'defaultLabourQty' | 'defaultVendorCode' | 'defaultWorkTitle' | 'defaultLoaNumber' | 'defaultSapPo'>;
+export type InvoiceSetupInput = Omit<InvoiceSetup, 'saved' | 'defaultLabourQty' | 'defaultVendorCode' | 'defaultWorkTitle' | 'defaultLoaNumber' | 'defaultSapPo' | 'chargeHistory'>;
 
 export type InvoiceComponent = '' | 'wage' | 'epf' | 'esic' | 'bonus' | 'contractorProfit' | 'overhead' | 'service';
 

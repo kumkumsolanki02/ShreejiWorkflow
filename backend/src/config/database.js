@@ -23,6 +23,21 @@ async function removeLegacyAttendanceIndex() {
   if (legacyIndex) await Attendance.collection.dropIndex(legacyIndex.name);
 }
 
+/** Drop the old org+email unique index so blank emails can repeat; Employee.syncIndexes recreates the partial one. */
+async function syncEmployeeEmailIndex() {
+  const Employee = require('../models/Employee');
+  await Employee.init();
+  const indexes = await Employee.collection.indexes();
+  const legacyEmailUnique = indexes.find(({ key, unique, partialFilterExpression }) => (
+    unique
+    && key.organizationId === 1
+    && key.email === 1
+    && !partialFilterExpression
+  ));
+  if (legacyEmailUnique) await Employee.collection.dropIndex(legacyEmailUnique.name);
+  await Employee.syncIndexes();
+}
+
 async function connectDatabase() {
   const uri = process.env.MONGODB_URI;
   if (!uri) {
@@ -32,6 +47,7 @@ async function connectDatabase() {
   ensureSrvResolvable(uri);
   await mongoose.connect(uri);
   await removeLegacyAttendanceIndex();
+  await syncEmployeeEmailIndex();
   return true;
 }
 

@@ -66,6 +66,10 @@ export type BankLetterSettings = {
 };
 
 export type InvoiceSettings = {
+	companyName: string;
+	registeredAddress: string;
+	phone: string;
+	email: string;
 	title: string;
 	partyName: string;
 	vendorCode: string;
@@ -116,7 +120,7 @@ export const APPOINTMENT_LETTER_DEFAULTS: AppointmentLetterSettings = {
 	refPrefix: 'SCC/Appointment/',
 	title: 'APPOINTMENT LETTER',
 	shortName: 'Shreeji Caretaker Company',
-	salaryText: 'As per Central Govt. minimum Wage Act. ("C" Class City)',
+	salaryText: 'As per Central Govt. minimum Wage Act. ("{area}" Class City)',
 	workingHours: '8 Hrs. as per requirement',
 	leavePolicy: 'Weekly off & Govt. Holidays',
 	terms: [
@@ -133,7 +137,7 @@ export const WAGE_REGISTER_DEFAULTS: WageRegisterSettings = {
 	title: 'Register of wages',
 	formTitle: '1(rule 78 (1) (a) (i) ) FORM XVII',
 	contractorName: 'M/s.Shreeji Caretaker Company , kankroli , Distt- Rajsamand',
-	note: 'Payment will be made as per central Govt. Minimum wages act. W.e.f-01-04-2026 ( "C" Class City )',
+	note: 'Payment will be made as per central Govt. Minimum wages act. W.e.f-01-04-2026 ( "{area}" Class City )',
 	bonusRate: '8.33',
 	bonusWageCeiling: '21000',
 	epfRate: '12',
@@ -167,6 +171,10 @@ export const BANK_LETTER_DEFAULTS: BankLetterSettings = {
 };
 
 export const INVOICE_DEFAULTS: InvoiceSettings = {
+	companyName: 'M/s. SHREEJI CARETAKER COMPANY',
+	registeredAddress: 'N-33, GOVIND NAGAR, R.H.B. COLONY, KANKROLI\nDistt :-Rajsamand , Pin :-313342 ( Rajasthan )',
+	phone: '9784785808',
+	email: 'shreejicaretaker2007@gmail.com',
 	title: 'INVOICE BREAKUP',
 	partyName: 'M/s. Shreeji Caretaker Company, Kankroli, Distt- Rajsamand (Raj.)',
 	vendorCode: '2100020771',

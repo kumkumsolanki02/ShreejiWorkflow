@@ -1,4 +1,5 @@
 const DocumentSettings = require('../models/DocumentSettings');
+const { normalizeAreaPlaceholder } = require('../utils/areaClass');
 const { httpError } = require('../utils/httpError');
 const { deleteSignatureImage, isSignatureUrl } = require('./cloudinaryService');
 
@@ -30,7 +31,7 @@ const DOCUMENT_FIELDS = {
 		refPrefix: { label: 'Reference prefix', max: 60, default: 'SCC/Appointment/' },
 		title: { label: 'Letter title', max: 60, required: true, default: 'APPOINTMENT LETTER' },
 		shortName: { label: 'Company name in letter body', max: 120, required: true, default: 'Shreeji Caretaker Company' },
-		salaryText: { label: 'Salary text', max: 200, default: 'As per Central Govt. minimum Wage Act. ("C" Class City)' },
+		salaryText: { label: 'Salary text', max: 200, default: 'As per Central Govt. minimum Wage Act. ("{area}" Class City)' },
 		workingHours: { label: 'Working hours', max: 120, default: '8 Hrs. as per requirement' },
 		leavePolicy: { label: 'Leave policy', max: 120, default: 'Weekly off & Govt. Holidays' },
 		terms: {
@@ -50,7 +51,7 @@ const DOCUMENT_FIELDS = {
 		title: { label: 'Register title', max: 80, required: true, default: 'Register of wages' },
 		formTitle: { label: 'Form reference', max: 120, default: '1(rule 78 (1) (a) (i) ) FORM XVII' },
 		contractorName: { label: 'Name of contractor', max: 200, required: true, default: 'M/s.Shreeji Caretaker Company , kankroli , Distt- Rajsamand' },
-		note: { label: 'Footer note', max: 300, default: 'Payment will be made as per central Govt. Minimum wages act. W.e.f-01-04-2026 ( "C" Class City )' },
+		note: { label: 'Footer note', max: 300, default: 'Payment will be made as per central Govt. Minimum wages act. W.e.f-01-04-2026 ( "{area}" Class City )' },
 		bonusRate: { label: 'Bonus rate (%)', max: 10, number: { min: 0, max: 100 }, required: true, default: '8.33' },
 		bonusWageCeiling: { label: 'Bonus wage ceiling', max: 12, number: { min: 0, max: 10000000 }, default: '21000' },
 		epfRate: { label: 'EPF rate (%)', max: 10, number: { min: 0, max: 100 }, required: true, default: '12' },
@@ -96,6 +97,10 @@ const DOCUMENT_FIELDS = {
 		signatureImage: { label: 'Signature image', max: 500, cloudinaryImage: true, default: '' },
 	},
 	invoice: {
+		companyName: { label: 'Company name', max: 120, required: true, default: 'M/s. SHREEJI CARETAKER COMPANY' },
+		registeredAddress: { label: 'Registered address', max: 300, default: 'N-33, GOVIND NAGAR, R.H.B. COLONY, KANKROLI\nDistt :-Rajsamand , Pin :-313342 ( Rajasthan )' },
+		phone: { label: 'Mobile number', max: 40, default: '9784785808' },
+		email: { label: 'Company email', max: 120, email: true, default: 'shreejicaretaker2007@gmail.com' },
 		title: { label: 'Invoice title', max: 60, required: true, default: 'INVOICE BREAKUP' },
 		partyName: { label: 'Name of party', max: 200, required: true, default: 'M/s. Shreeji Caretaker Company, Kankroli, Distt- Rajsamand (Raj.)' },
 		vendorCode: { label: 'Vendor code', max: 40, default: '2100020771' },
@@ -145,6 +150,13 @@ function publicSettings(key, document) {
 	// Older invoice settings stored contractor profit as overheadRate.
 	if (key === 'invoice' && typeof saved.contractorProfitRate !== 'string' && typeof saved.overheadRate === 'string') {
 		values.contractorProfitRate = saved.overheadRate;
+	}
+	// Older Class City wording used a fixed "C"; keep the editable template on {area}.
+	if (key === 'appointmentLetter' && typeof values.salaryText === 'string') {
+		values.salaryText = normalizeAreaPlaceholder(values.salaryText);
+	}
+	if (key === 'wageRegister' && typeof values.note === 'string') {
+		values.note = normalizeAreaPlaceholder(values.note);
 	}
 	const history = RATE_FIELDS[key]
 		? { rateHistory: (document?.rateHistory || []).map(({ values: old, fromMonth, toMonth, changedAt }) => ({

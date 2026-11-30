@@ -1,5 +1,5 @@
 import { Box, Flex, FormControl, FormHelperText, FormLabel, Image, Select, SimpleGrid, Text } from '@chakra-ui/react';
-import { FormInput } from '../../../components/ui';
+import { FormInput, FormTextarea } from '../../../components/ui';
 import { LABOUR_QTY_OPTIONS } from '../../../services/invoiceService';
 import useDocumentSettings from '../hooks/useDocumentSettings';
 import DocumentSettingsLayout, { FormSection, PaperPreview } from './DocumentSettingsLayout';
@@ -9,6 +9,7 @@ import SignatureUploadField from './SignatureUploadField';
 function InvoiceSettingsPanel() {
 	const settings = useDocumentSettings('invoice', 'Invoice settings saved');
 	const { values, setField } = settings;
+	const addressLines = (values.registeredAddress || '').split('\n').map((line) => line.trim()).filter(Boolean);
 
 	return (
 		<DocumentSettingsLayout
@@ -26,7 +27,20 @@ function InvoiceSettingsPanel() {
 			onRestoreDefaults={settings.restoreDefaults}
 			preview={(
 				<PaperPreview label="Live preview" fontFamily="Arial, Helvetica, sans-serif">
-					<Text textAlign="center" fontWeight="800" fontSize="sm" textDecoration="underline">{values.title || 'INVOICE BREAKUP'}</Text>
+					<Text textAlign="center" fontWeight="800" fontSize="md" lineHeight="1.2">{values.companyName || 'Company name'}</Text>
+					<Box textAlign="center" fontSize="8.5px" mt={1}>
+						{addressLines.map((line, index) => (
+							<Text key={`${line}-${index}`}>
+								{index === 0 ? `Registered address:-${line}` : line}
+								{index === addressLines.length - 1 && values.phone.trim() ? ` Mob-${values.phone.trim()}` : ''}
+							</Text>
+						))}
+						{addressLines.length === 0 && values.phone.trim() ? <Text>Mob-{values.phone.trim()}</Text> : null}
+						{values.email.trim() ? <Text fontSize="9px">Mail to:- {values.email.trim()}</Text> : null}
+					</Box>
+					<Box mt={1.5} borderTop="2px solid" borderColor="#1a1a1a" />
+					<Box mt="1px" borderTop="1px solid" borderColor="#1a1a1a" />
+					<Text mt={2} textAlign="center" fontWeight="800" fontSize="sm" textDecoration="underline">{values.title || 'INVOICE BREAKUP'}</Text>
 					<Text mt={1} textAlign="center" fontWeight="700" fontSize="8.5px" textDecoration="underline">
 						Invoice No. {values.invoicePrefix}/26/{String(values.startNumber || '1').padStart(2, '0')} Dated-16-10-2026 ( RA BILL NO.- 12 )
 					</Text>
@@ -49,6 +63,27 @@ function InvoiceSettingsPanel() {
 				</PaperPreview>
 			)}
 		>
+			<FormSection title="Letterhead">
+				<FormInput
+					label="Company name"
+					isRequired
+					maxLength={120}
+					value={values.companyName}
+					onChange={(event) => setField('companyName', event.target.value)}
+				/>
+				<FormTextarea
+					label="Registered address"
+					maxLength={300}
+					rows={3}
+					value={values.registeredAddress}
+					helperText="Each line prints as its own line. The mobile number is added to the last line."
+					onChange={(event) => setField('registeredAddress', event.target.value)}
+				/>
+				<SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
+					<FormInput label="Mobile number" maxLength={40} value={values.phone} onChange={(event) => setField('phone', event.target.value)} />
+					<FormInput label="Company email" type="email" maxLength={120} value={values.email} onChange={(event) => setField('email', event.target.value)} />
+				</SimpleGrid>
+			</FormSection>
 			<FormSection title="Header">
 				<FormInput label="Invoice title" isRequired maxLength={60} value={values.title} onChange={(event) => setField('title', event.target.value)} />
 				<FormInput label="Name of party" isRequired maxLength={200} value={values.partyName} onChange={(event) => setField('partyName', event.target.value)} />

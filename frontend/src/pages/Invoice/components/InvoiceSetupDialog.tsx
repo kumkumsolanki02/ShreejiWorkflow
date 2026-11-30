@@ -100,11 +100,31 @@ function toInput(setup: InvoiceSetup): InvoiceSetupInput {
 		gstRate: setup.gstRate,
 		firstRaBillNo: setup.firstRaBillNo,
 		autoLabour: setup.autoLabour,
+		serviceCharge: setup.serviceCharge !== false,
+		overheadCharge: setup.overheadCharge !== false,
+		chargesEffectiveFrom: setup.chargesEffectiveFrom || '',
 		labourLayout: setup.labourLayout || (setup.rateBreakup === false ? 'inclusive' : 'itemised'),
 		rateBreakup: (setup.labourLayout || (setup.rateBreakup === false ? 'inclusive' : 'itemised')) === 'itemised',
 		labourQtyType: setup.labourQtyType ?? '',
 		items: setup.items.map((item) => ({ ...item, frequency: item.frequency ?? 'monthly', billMonth: item.billMonth ?? '', rateSource: item.rateSource === 'fixed' && item.section !== 'supply' ? 'auto' : item.rateSource })),
 	};
+}
+
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function monthLabel(month: string) {
+	const [year, number] = month.split('-').map(Number);
+	return year && number ? `${MONTH_LABELS[number - 1]} ${year}` : month;
+}
+
+function previousMonth(month: string) {
+	const [year, number] = month.split('-').map(Number);
+	if (!year || !number) return month;
+	return number === 1 ? `${year - 1}-12` : `${year}-${String(number - 1).padStart(2, '0')}`;
+}
+
+function chargePeriodLabel(serviceCharge: boolean, overheadCharge: boolean) {
+	return `Overhead ${overheadCharge ? 'on' : 'off'} · Service ${serviceCharge ? 'on' : 'off'}`;
 }
 
 const smallField = { size: 'sm', bg: 'white', borderColor: 'slate.200', borderRadius: '8px' } as const;
@@ -199,7 +219,7 @@ function InvoiceSetupDialog({ isOpen, organizationId, locationId, setup, skillCa
 						{error ? <Alert status="error" borderRadius="md"><AlertIcon />{error}</Alert> : null}
 						<SimpleGrid columns={{ base: 1, md: 2 }} spacing={4}>
 							<Box gridColumn={{ md: 'span 2' }}>
-								<FormInput label="Name of work" maxLength={300} placeholder={setup.defaultWorkTitle} value={values.workTitle} helperText={autoHelp(values.workTitle, setup.defaultWorkTitle, 'location work name')} onChange={(event) => setField('workTitle', event.target.value)} />
+								<FormInput label="Name of work" maxLength={300} placeholder={setup.defaultWorkTitle} value={values.workTitle} helperText={autoHelp(values.workTitle, setup.defaultWorkTitle, 'work name and organization address')} onChange={(event) => setField('workTitle', event.target.value)} />
 							</Box>
 							<FormInput label="LOA / GeM contract number" maxLength={120} placeholder={setup.defaultLoaNumber || 'GEMC-511687787412439'} value={values.loaNumber} helperText={autoHelp(values.loaNumber, setup.defaultLoaNumber, "location's LOA reference")} onChange={(event) => setField('loaNumber', event.target.value)} />
 							<FormInput label="LOA date" type="date" value={values.loaDate} onChange={(event) => setField('loaDate', event.target.value)} />
@@ -247,6 +267,55 @@ function InvoiceSetupDialog({ isOpen, organizationId, locationId, setup, skillCa
 						</Box>
 
 						<Box p={3} border="1px solid" borderColor="brand.100" bg="brand.50" borderRadius="md">
+							<Stack spacing={3}>
+								<Flex justify="space-between" align="center" gap={3}>
+									<Box>
+										<Text fontWeight="700" color="slate.900">Overhead charge</Text>
+										<Text fontSize="xs" color="slate.600">
+											{values.overheadCharge
+												? 'On — contractor profit / overhead from Settings → Invoice is applied here.'
+												: 'Off — this location’s invoice skips overhead / contractor profit.'}
+										</Text>
+									</Box>
+									<Switch colorScheme="brand" isChecked={values.overheadCharge} onChange={(event) => setField('overheadCharge', event.target.checked)} />
+								</Flex>
+								<Flex justify="space-between" align="center" gap={3}>
+									<Box>
+										<Text fontWeight="700" color="slate.900">Service charge</Text>
+										<Text fontSize="xs" color="slate.600">
+											{values.serviceCharge
+												? 'On — rate from Settings → Invoice is applied on this location’s labour lines.'
+												: 'Off — this location’s invoice skips service charge.'}
+										</Text>
+									</Box>
+									<Switch colorScheme="brand" isChecked={values.serviceCharge} onChange={(event) => setField('serviceCharge', event.target.checked)} />
+								</Flex>
+								<FormInput
+									label="Charges effective from (month)"
+									type="month"
+									value={values.chargesEffectiveFrom}
+									helperText="When you change on/off above, invoices from this month on use the new flags. Older months keep the earlier period. Leave blank to start from the current month."
+									onChange={(event) => setField('chargesEffectiveFrom', event.target.value)}
+								/>
+								{setup.chargeHistory?.length ? (
+									<Box>
+										<Text fontSize="sm" fontWeight="600" color="slate.800" mb={1}>Earlier charge settings (used for older months)</Text>
+										<Stack spacing={1}>
+											{[...setup.chargeHistory].reverse().map((period) => (
+												<Text key={`${period.fromMonth}-${period.toMonth}-${period.changedAt}`} fontSize="xs" color="slate.600" px={2} py={1.5} bg="white" borderRadius="md">
+													<Text as="span" fontWeight="600">
+														{period.fromMonth ? monthLabel(period.fromMonth) : 'Start'} to {monthLabel(previousMonth(period.toMonth))}
+													</Text>
+													{' · '}{chargePeriodLabel(period.serviceCharge, period.overheadCharge)}
+												</Text>
+											))}
+										</Stack>
+									</Box>
+								) : null}
+							</Stack>
+						</Box>
+
+						<Box p={3} border="1px solid" borderColor="brand.100" bg="brand.50" borderRadius="md">
 							<Flex justify="space-between" align="center" gap={3}>
 								<Box>
 									<Text fontWeight="700" color="slate.900">Labour lines automatically from employees</Text>
@@ -285,7 +354,10 @@ function InvoiceSetupDialog({ isOpen, organizationId, locationId, setup, skillCa
 									<Text fontWeight="700" color="slate.900">{values.autoLabour ? 'Extra lines (relieving charge, supply items)' : 'Invoice lines'}</Text>
 									<Text fontSize="xs" color="slate.500">Service lines are taxed and totalled as the service part. Supply lines (reimbursements, uniforms) come after it.</Text>
 									<Text fontSize="xs" color="slate.500">
-										Auto rate = employees' daily wage (× paid days for Month lines) + EPF, ESIC, bonus and service charge from Settings → Invoice.
+										Auto rate = employees' daily wage (× paid days for Month lines) + EPF, ESIC, bonus
+										{values.overheadCharge ? ', overhead / contractor profit' : ''}
+										{values.serviceCharge ? ' and service charge' : ''}
+										{(values.overheadCharge || values.serviceCharge) ? ' from Settings → Invoice' : ''}.
 										In the description, {'{count}'} {'{category}'} {'{designation}'} {'{wage}'} {'{days}'} {'{mandays}'} {'{monthly}'} {'{statutory}'} are filled from data,
 										e.g. "{'{count}'} no. {'{category}'} manpower @{'{wage}'} X {'{days}'} days".
 									</Text>
