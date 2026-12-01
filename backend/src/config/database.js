@@ -35,7 +35,16 @@ async function syncEmployeeEmailIndex() {
     && !partialFilterExpression
   ));
   if (legacyEmailUnique) await Employee.collection.dropIndex(legacyEmailUnique.name);
-  await Employee.syncIndexes();
+  try {
+    await Employee.syncIndexes();
+  } catch (error) {
+    // Same index name with different options can linger on Atlas; drop and recreate once.
+    const indexes = await Employee.collection.indexes();
+    const conflict = indexes.find((index) => index.name === 'organizationId_1_email_1');
+    if (conflict) await Employee.collection.dropIndex('organizationId_1_email_1');
+    await Employee.syncIndexes();
+    console.warn(`Employee email index repaired: ${error.message}`);
+  }
 }
 
 async function connectDatabase() {

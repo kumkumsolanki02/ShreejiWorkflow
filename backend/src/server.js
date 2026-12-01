@@ -3,6 +3,7 @@ const { createApp } = require('./app');
 const { connectDatabase } = require('./config/database');
 const { ensureDefaultMasterData } = require('./services/masterDataService');
 const { getJwtSecret } = require('./services/authService');
+const { startStatutoryDocumentCleanup } = require('./services/statutoryDocumentService');
 
 try {
   getJwtSecret();
@@ -28,6 +29,7 @@ connectDatabase()
       await ensureDefaultMasterData().catch((error) => {
         console.error(`Default master data could not be created: ${error.message}`);
       });
+      startStatutoryDocumentCleanup();
     }
     listen();
   })

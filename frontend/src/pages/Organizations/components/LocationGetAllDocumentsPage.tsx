@@ -2,6 +2,7 @@ import { CalendarIcon, CheckIcon, DownloadIcon } from '@chakra-ui/icons';
 import {
 	Alert,
 	AlertIcon,
+	Badge,
 	Box,
 	Button,
 	Flex,
@@ -12,7 +13,7 @@ import {
 	Text,
 	useToast,
 } from '@chakra-ui/react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
 	ActionButton,
 	ContentCard,
@@ -22,10 +23,13 @@ import {
 	FilterInput,
 	FolderIcon,
 	PeopleIcon,
+	PrintIcon,
 	WalletIcon,
 } from '../../../components/ui';
 import { EmptyDocumentError } from '../../../components/assistant/assistantDocuments';
 import { ApiError } from '../../../services/api';
+import { listStatutoryDocuments, type StatutoryDocType } from '../../../services/statutoryDocumentService';
+import type { PdfAction } from '../../../utils/pdfOutput';
 import { downloadLocationDocumentsPack, type PackDocumentKey } from '../utils/locationDocumentsPack';
 
 type LocationGetAllDocumentsPageProps = {
@@ -81,6 +85,27 @@ const DOCUMENTS: DocOption[] = [
 		formLabel: 'Form XVII',
 		description: 'Register of wages with EPF, ESI and net payment.',
 		icon: <FolderIcon boxSize={5} />,
+	},
+	{
+		key: 'bank_statement',
+		title: 'Bank statement',
+		formLabel: 'E-payment pages',
+		description: 'Pages from the global bank statement upload that mention this location’s employees.',
+		icon: <WalletIcon boxSize={5} />,
+	},
+	{
+		key: 'epf_ecr',
+		title: 'EPF ECR',
+		formLabel: 'EPFO return pages',
+		description: 'ECR pages matched by employee UAN from Statutory PDFs upload.',
+		icon: <FolderIcon boxSize={5} />,
+	},
+	{
+		key: 'esic',
+		title: 'ESIC statement',
+		formLabel: 'ESIC contribution pages',
+		description: 'ESIC pages matched by employee IP / ESIC number from Statutory PDFs upload.',
+		icon: <FileIcon boxSize={5} />,
 	},
 ];
 
@@ -140,9 +165,14 @@ function LocationGetAllDocumentsPage({
 		invoice: true,
 		bank_invoice: true,
 		wage_register: true,
+		bank_statement: true,
+		epf_ecr: true,
+		esic: true,
 	});
 	const [isDownloading, setIsDownloading] = useState(false);
+	const [busyAction, setBusyAction] = useState<'download' | 'print' | null>(null);
 	const [progress, setProgress] = useState('');
+	const [statutoryReady, setStatutoryReady] = useState<Partial<Record<StatutoryDocType, boolean>>>({});
 
 	const selectedDocs = useMemo(() => DOCUMENTS.filter((doc) => enabled[doc.key]), [enabled]);
 	const selectedMonths = useMemo(
@@ -150,21 +180,50 @@ function LocationGetAllDocumentsPage({
 		[rangeMode, month, fromMonth, toMonth],
 	);
 
+	useEffect(() => {
+		let cancelled = false;
+		const statutoryMonth = rangeMode === 'single' ? month : fromMonth;
+		if (!statutoryMonth || !organizationId || !locationId) {
+			setStatutoryReady({});
+			return undefined;
+		}
+		void listStatutoryDocuments({ month: statutoryMonth, organizationId, locationId })
+			.then((result) => {
+				if (cancelled) return;
+				const ready: Partial<Record<StatutoryDocType, boolean>> = {
+					bank_statement: false,
+					epf_ecr: false,
+					esic: false,
+				};
+				for (const row of result.documents) {
+					ready[row.docType] = true;
+				}
+				setStatutoryReady(ready);
+			})
+			.catch(() => {
+				if (!cancelled) setStatutoryReady({});
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [rangeMode, month, fromMonth, organizationId, locationId]);
+
 	const periodText = useMemo(() => {
 		if (!selectedMonths.length) return 'Choose a month';
 		if (selectedMonths.length === 1) return monthLabel(selectedMonths[0]);
 		return `${monthLabel(selectedMonths[0])} → ${monthLabel(selectedMonths[selectedMonths.length - 1])}`;
 	}, [selectedMonths]);
 
-	const canDownload = selectedDocs.length > 0 && selectedMonths.length > 0 && !isDownloading;
+	const canExport = selectedDocs.length > 0 && selectedMonths.length > 0 && !isDownloading;
 
 	function toggleDoc(key: DocKey) {
 		setEnabled((current) => ({ ...current, [key]: !current[key] }));
 	}
 
-	async function downloadAll() {
-		if (!canDownload) return;
+	async function exportAll(action: Extract<PdfAction, 'download' | 'print'>) {
+		if (!canExport) return;
 		setIsDownloading(true);
+		setBusyAction(action);
 		try {
 			const result = await downloadLocationDocumentsPack({
 				organizationId,
@@ -174,19 +233,24 @@ function LocationGetAllDocumentsPage({
 				locationAddress,
 				months: selectedMonths,
 				documents: selectedDocs.map((doc) => doc.key),
+				action,
 				onProgress: setProgress,
 			});
 
 			if (result.downloaded === 0) {
 				toast({
 					title: 'No documents available',
-					description: result.skipped.length ? result.skipped.slice(0, 4).join(' · ') : 'Nothing could be downloaded for this period.',
+					description: result.skipped.length
+						? result.skipped.slice(0, 4).join(' · ')
+						: `Nothing could be ${action === 'print' ? 'printed' : 'downloaded'} for this period.`,
 					status: 'warning',
 					position: 'top',
 				});
 			} else {
 				toast({
-					title: `${result.downloaded} document${result.downloaded === 1 ? '' : 's'} in one PDF`,
+					title: action === 'print'
+						? `Print ready · ${result.downloaded} document${result.downloaded === 1 ? '' : 's'}`
+						: `${result.downloaded} document${result.downloaded === 1 ? '' : 's'} in one PDF`,
 					description: result.skipped.length
 						? `${result.fileName} · Skipped: ${result.skipped.slice(0, 3).join(', ')}${result.skipped.length > 3 ? '…' : ''}`
 						: result.fileName || periodText,
@@ -195,9 +259,14 @@ function LocationGetAllDocumentsPage({
 				});
 			}
 		} catch (error) {
-			toast({ title: errorMessage(error, 'Unable to download documents.'), status: 'error', position: 'top' });
+			toast({
+				title: errorMessage(error, action === 'print' ? 'Unable to print documents.' : 'Unable to download documents.'),
+				status: 'error',
+				position: 'top',
+			});
 		} finally {
 			setIsDownloading(false);
+			setBusyAction(null);
 			setProgress('');
 		}
 	}
@@ -207,18 +276,33 @@ function LocationGetAllDocumentsPage({
 			<ContentCard
 				icon={<FolderIcon boxSize={5} />}
 				title="Get all documents"
-				subtitle="One click downloads cover letter, attendance, invoice, bank invoice and wage register for this location"
+				subtitle="Cover letter, attendance, invoice, bank invoice, wage register, bank statement, EPF ECR and ESIC for this location"
 				actions={(
-					<ActionButton
-						size="sm"
-						leftIcon={<DownloadIcon />}
-						isDisabled={!canDownload}
-						isLoading={isDownloading}
-						loadingText={progress || 'Downloading'}
-						onClick={() => void downloadAll()}
-					>
-						Download all
-					</ActionButton>
+					<HStack spacing={2}>
+						<ActionButton
+							size="sm"
+							tone="neutral"
+							bg="white"
+							color="slate.700"
+							leftIcon={<PrintIcon boxSize={3.5} />}
+							isDisabled={!canExport}
+							isLoading={busyAction === 'print'}
+							loadingText={progress || 'Printing'}
+							onClick={() => void exportAll('print')}
+						>
+							Print
+						</ActionButton>
+						<ActionButton
+							size="sm"
+							leftIcon={<DownloadIcon />}
+							isDisabled={!canExport}
+							isLoading={busyAction === 'download'}
+							loadingText={progress || 'Downloading'}
+							onClick={() => void exportAll('download')}
+						>
+							Download
+						</ActionButton>
+					</HStack>
 				)}
 				toolbar={(
 					<FilterBar variant="inset">
@@ -350,6 +434,8 @@ function LocationGetAllDocumentsPage({
 					<Stack spacing={0} divider={<Box borderBottom="1px dashed" borderColor="slate.200" />}>
 						{DOCUMENTS.map((doc, index) => {
 							const isOn = enabled[doc.key];
+							const isStatutory = doc.key === 'bank_statement' || doc.key === 'epf_ecr' || doc.key === 'esic';
+							const ready = isStatutory ? statutoryReady[doc.key] : undefined;
 							return (
 								<Flex
 									key={doc.key}
@@ -402,6 +488,12 @@ function LocationGetAllDocumentsPage({
 											>
 												{doc.formLabel}
 											</Text>
+											{isStatutory && ready === true ? (
+												<Badge colorScheme="green" variant="subtle">Ready</Badge>
+											) : null}
+											{isStatutory && ready === false ? (
+												<Badge colorScheme="orange" variant="subtle">Upload on Statutory PDFs</Badge>
+											) : null}
 										</HStack>
 										<Text fontSize="sm" color="slate.500" mt={0.5} noOfLines={2}>
 											{doc.description}
@@ -450,15 +542,29 @@ function LocationGetAllDocumentsPage({
 							<Text fontSize="xs" color="slate.500">
 								Empty months are skipped automatically.
 							</Text>
-							<ActionButton
-								leftIcon={isDownloading ? undefined : <CheckIcon />}
-								isDisabled={!canDownload}
-								isLoading={isDownloading}
-								loadingText={progress || 'Preparing…'}
-								onClick={() => void downloadAll()}
-							>
-								Download selected
-							</ActionButton>
+							<HStack spacing={2}>
+								<ActionButton
+									tone="neutral"
+									bg="white"
+									color="slate.700"
+									leftIcon={<PrintIcon boxSize={4} />}
+									isDisabled={!canExport}
+									isLoading={busyAction === 'print'}
+									loadingText={progress || 'Preparing…'}
+									onClick={() => void exportAll('print')}
+								>
+									Print selected
+								</ActionButton>
+								<ActionButton
+									leftIcon={busyAction === 'download' ? undefined : <CheckIcon />}
+									isDisabled={!canExport}
+									isLoading={busyAction === 'download'}
+									loadingText={progress || 'Preparing…'}
+									onClick={() => void exportAll('download')}
+								>
+									Download selected
+								</ActionButton>
+							</HStack>
 						</Flex>
 					</Box>
 				</Box>

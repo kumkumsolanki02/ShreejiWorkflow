@@ -16,6 +16,7 @@ const masterDataRoutes = require('./routes/masterDataRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const organizationRoutes = require('./routes/organizationRoutes');
 const settingsRoutes = require('./routes/settingsRoutes');
+const statutoryDocumentRoutes = require('./routes/statutoryDocumentRoutes');
 const ticketRoutes = require('./routes/ticketRoutes');
 
 function resolveFrontendDist() {
@@ -61,6 +62,9 @@ function createApp() {
             fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
             imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
             connectSrc: ["'self'"],
+            frameSrc: ["'self'", 'blob:'],
+            objectSrc: ["'self'", 'blob:'],
+            mediaSrc: ["'self'", 'blob:'],
             frameAncestors: ["'none'"],
             upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
           },
@@ -121,6 +125,7 @@ function createApp() {
   app.use('/api/organizations', locationRoutes);
   app.use('/api/organizations', organizationRoutes);
   app.use('/api/settings', settingsRoutes);
+  app.use('/api/statutory-documents', statutoryDocumentRoutes);
   app.use('/api/tickets', ticketRoutes);
   app.use('/api/assistant', assistantRoutes);
 

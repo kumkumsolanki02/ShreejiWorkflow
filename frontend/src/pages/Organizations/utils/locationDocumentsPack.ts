@@ -14,10 +14,19 @@ import {
 import { getInvoicePreview, logInvoiceActivity, saveInvoice } from '../../../services/invoiceService';
 import { getOrganization } from '../../../services/organizationService';
 import { loadDocumentSettings } from '../../../services/settingsService';
-import { downloadBlob } from '../../../utils/pdfOutput';
+import { fetchStatutoryDocumentBlob, type StatutoryDocType } from '../../../services/statutoryDocumentService';
+import { downloadBlob, printBlob, type PdfAction } from '../../../utils/pdfOutput';
 import { exportCoverLetterPdf } from './coverLetterExport';
 
-export type PackDocumentKey = 'cover_letter' | 'attendance' | 'invoice' | 'bank_invoice' | 'wage_register';
+export type PackDocumentKey =
+	| 'cover_letter'
+	| 'attendance'
+	| 'invoice'
+	| 'bank_invoice'
+	| 'wage_register'
+	| 'bank_statement'
+	| 'epf_ecr'
+	| 'esic';
 
 export type LocationDocumentsPackInput = {
 	organizationId: string;
@@ -27,6 +36,7 @@ export type LocationDocumentsPackInput = {
 	locationAddress?: string;
 	months: string[];
 	documents: PackDocumentKey[];
+	action?: Extract<PdfAction, 'download' | 'print'>;
 	onProgress?: (label: string) => void;
 };
 
@@ -136,6 +146,25 @@ function organizationPartyAddress(organization: { organizationName?: string; nam
 	return [name, address].filter(Boolean).join('\n');
 }
 
+async function statutoryBlob(
+	organizationId: string,
+	locationId: string,
+	month: string,
+	docType: StatutoryDocType,
+	label: string,
+) {
+	try {
+		const blob = await fetchStatutoryDocumentBlob({ organizationId, locationId, month, docType });
+		if (!(blob instanceof Blob) || blob.size === 0) {
+			throw new EmptyDocumentError(`No ${label} attached for this month.`);
+		}
+		return blob;
+	} catch (error) {
+		if (error instanceof EmptyDocumentError) throw error;
+		throw new EmptyDocumentError(`No ${label} attached for this month.`);
+	}
+}
+
 async function coverLetterBlob(
 	organizationId: string,
 	locationId: string,
@@ -194,6 +223,15 @@ const builders: Record<PackDocumentKey, PackBuilder> = {
 	wage_register: (organizationId, locationId, month) => wageBlob(organizationId, locationId, month),
 	bank_invoice: (organizationId, locationId, month) => bankBlob(organizationId, locationId, month),
 	invoice: (organizationId, locationId, month) => invoiceBlob(organizationId, locationId, month),
+	bank_statement: (organizationId, locationId, month) => (
+		statutoryBlob(organizationId, locationId, month, 'bank_statement', 'bank statement')
+	),
+	epf_ecr: (organizationId, locationId, month) => (
+		statutoryBlob(organizationId, locationId, month, 'epf_ecr', 'EPF ECR')
+	),
+	esic: (organizationId, locationId, month) => (
+		statutoryBlob(organizationId, locationId, month, 'esic', 'ESIC statement')
+	),
 };
 
 const LABELS: Record<PackDocumentKey, string> = {
@@ -202,11 +240,24 @@ const LABELS: Record<PackDocumentKey, string> = {
 	invoice: 'Client invoice',
 	bank_invoice: 'Bank invoice',
 	wage_register: 'Wage register',
+	bank_statement: 'Bank statement',
+	epf_ecr: 'EPF ECR',
+	esic: 'ESIC statement',
 };
 
-/** Builds selected location PDFs and merges them into one downloadable PDF. */
+/** Builds selected location PDFs and merges them into one PDF for download or direct print. */
 export async function downloadLocationDocumentsPack(input: LocationDocumentsPackInput): Promise<LocationDocumentsPackResult> {
-	const { organizationId, locationId, locationName, locationOpNumber, locationAddress, months, documents, onProgress } = input;
+	const {
+		organizationId,
+		locationId,
+		locationName,
+		locationOpNumber,
+		locationAddress,
+		months,
+		documents,
+		action = 'download',
+		onProgress,
+	} = input;
 	const merged = await PDFDocument.create();
 	const skipped: string[] = [];
 	let downloaded = 0;
@@ -218,7 +269,12 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 			onProgress?.(label);
 			try {
 				const blob = await builders[key](organizationId, locationId, month, context);
-				const source = await PDFDocument.load(await blob.arrayBuffer());
+				const bytes = new Uint8Array(await blob.arrayBuffer());
+				// Bank statement pages are image-heavy; skip metadata work while merging.
+				const source = await PDFDocument.load(bytes, {
+					ignoreEncryption: true,
+					updateMetadata: false,
+				});
 				const pages = await merged.copyPages(source, source.getPageIndices());
 				pages.forEach((page) => merged.addPage(page));
 				downloaded += 1;
@@ -239,10 +295,13 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 	const site = slug(locationName || 'location');
 	const period = months.length === 1 ? months[0] : `${months[0]}_to_${months[months.length - 1]}`;
 	const fileName = `documents-${site}-${period}.pdf`;
-	onProgress?.('Merging PDF…');
-	const bytes = await merged.save();
-	const copy = new Uint8Array(bytes.byteLength);
-	copy.set(bytes);
-	downloadBlob(new Blob([copy], { type: 'application/pdf' }), fileName);
+	onProgress?.(action === 'print' ? 'Opening print…' : 'Merging PDF…');
+	const bytes = await merged.save({
+		useObjectStreams: true,
+		updateFieldAppearances: false,
+	});
+	const pdfBlob = new Blob([bytes], { type: 'application/pdf' });
+	if (action === 'print') printBlob(pdfBlob);
+	else downloadBlob(pdfBlob, fileName);
 	return { downloaded, skipped, fileName };
 }

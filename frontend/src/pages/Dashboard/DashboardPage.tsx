@@ -22,6 +22,7 @@ import AttendanceSheetPage from '../Attendance/components/AttendanceSheetPage';
 import BankInvoicePage from '../BankInvoice/BankInvoicePage';
 import OrganizationsPage from '../Organizations/OrganizationsPage';
 import AdminPayrollPage from '../Payroll/AdminPayrollPage';
+import StatutoryDocumentsPage from '../StatutoryDocuments/StatutoryDocumentsPage';
 import api, { checkSession, getSessionUser } from '../../services/api';
 import type { User, UserRole } from '../../types';
 import EmployeesPage from '../Employees/EmployeesPage';
@@ -147,6 +148,8 @@ function DashboardPage({ role }: DashboardPageProps) {
               <AdminPayrollPage />
             ) : role === 'admin' && activeTab === 'Bank invoice' ? (
               <BankInvoicePage />
+            ) : role === 'admin' && activeTab === 'Statutory PDFs' ? (
+              <StatutoryDocumentsPage />
             ) : role === 'admin' && activeTab === 'Settings' ? (
               <SettingsPage />
             ) : (
