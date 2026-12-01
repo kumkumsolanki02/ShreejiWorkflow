@@ -6,6 +6,7 @@ import type { MasterDataType } from '../../types';
 import AppointmentLetterSettingsPanel from './components/AppointmentLetterSettingsPanel';
 import AttendanceSymbolsPanel from './components/AttendanceSymbolsPanel';
 import BankLetterSettingsPanel from './components/BankLetterSettingsPanel';
+import CoverLetterSettingsPanel from './components/CoverLetterSettingsPanel';
 import InvoiceSettingsPanel from './components/InvoiceSettingsPanel';
 import MasterDataPanel from './components/MasterDataPanel';
 import SalarySlipSettingsPanel from './components/SalarySlipSettingsPanel';
@@ -57,6 +58,7 @@ function SettingsPage() {
 						<SectionTab icon="▦">Wage register</SectionTab>
 						<SectionTab icon="🏦">Bank letter</SectionTab>
 						<SectionTab icon="🧾">Invoice</SectionTab>
+						<SectionTab icon="📄">Cover letter</SectionTab>
 						<SectionTab icon="✓">Attendance symbols</SectionTab>
 						<SectionTab icon="≡">Master data</SectionTab>
 					</TabList>
@@ -77,6 +79,9 @@ function SettingsPage() {
 					</TabPanel>
 					<TabPanel px={0} pt={5}>
 						<InvoiceSettingsPanel />
+					</TabPanel>
+					<TabPanel px={0} pt={5}>
+						<CoverLetterSettingsPanel />
 					</TabPanel>
 					<TabPanel px={0} pt={5}>
 						<AttendanceSymbolsPanel />

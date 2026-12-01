@@ -32,6 +32,8 @@ type LocationGetAllDocumentsPageProps = {
 	organizationId: string;
 	locationId: string;
 	locationName?: string;
+	locationOpNumber?: string;
+	locationAddress?: string;
 };
 
 type DocKey = PackDocumentKey;
@@ -45,6 +47,13 @@ type DocOption = {
 };
 
 const DOCUMENTS: DocOption[] = [
+	{
+		key: 'cover_letter',
+		title: 'Cover letter',
+		formLabel: 'RA bill letter',
+		description: 'Cover letter and labour-payment undertaking — printed first in the PDF pack.',
+		icon: <FileIcon boxSize={5} />,
+	},
 	{
 		key: 'attendance',
 		title: 'Attendance register',
@@ -112,7 +121,13 @@ function errorMessage(error: unknown, fallback: string) {
 	return fallback;
 }
 
-function LocationGetAllDocumentsPage({ organizationId, locationId, locationName }: LocationGetAllDocumentsPageProps) {
+function LocationGetAllDocumentsPage({
+	organizationId,
+	locationId,
+	locationName,
+	locationOpNumber,
+	locationAddress,
+}: LocationGetAllDocumentsPageProps) {
 	const toast = useToast();
 	const maxMonth = monthValue(new Date());
 	const [rangeMode, setRangeMode] = useState<'single' | 'range'>('single');
@@ -120,6 +135,7 @@ function LocationGetAllDocumentsPage({ organizationId, locationId, locationName 
 	const [fromMonth, setFromMonth] = useState(previousMonth);
 	const [toMonth, setToMonth] = useState(previousMonth);
 	const [enabled, setEnabled] = useState<Record<DocKey, boolean>>({
+		cover_letter: true,
 		attendance: true,
 		invoice: true,
 		bank_invoice: true,
@@ -154,6 +170,8 @@ function LocationGetAllDocumentsPage({ organizationId, locationId, locationName 
 				organizationId,
 				locationId,
 				locationName,
+				locationOpNumber,
+				locationAddress,
 				months: selectedMonths,
 				documents: selectedDocs.map((doc) => doc.key),
 				onProgress: setProgress,
@@ -189,7 +207,7 @@ function LocationGetAllDocumentsPage({ organizationId, locationId, locationName 
 			<ContentCard
 				icon={<FolderIcon boxSize={5} />}
 				title="Get all documents"
-				subtitle="One click downloads attendance, invoice, bank invoice and wage register for this location"
+				subtitle="One click downloads cover letter, attendance, invoice, bank invoice and wage register for this location"
 				actions={(
 					<ActionButton
 						size="sm"

@@ -91,12 +91,38 @@ export type InvoiceSettings = {
 	signatureImage: string;
 };
 
+export type CoverLetterSettings = {
+	companyName: string;
+	registeredAddress: string;
+	landline: string;
+	phone: string;
+	email: string;
+	refPrefix: string;
+	recipientTitle: string;
+	salutation: string;
+	subjectTemplate: string;
+	introTemplate: string;
+	enclosureList: string;
+	paymentRequest: string;
+	closing: string;
+	signatoryCompany: string;
+	signatoryTitle: string;
+	signatureImage: string;
+	undertakingTitle: string;
+	contractorName: string;
+	undertakingBody: string;
+	undertakingDeclaration: string;
+	place: string;
+	undertakingSignatory: string;
+};
+
 export type DocumentSettingsMap = {
 	'salary-slip': SalarySlipSettings;
 	'appointment-letter': AppointmentLetterSettings;
 	'wage-register': WageRegisterSettings;
 	'bank-letter': BankLetterSettings;
 	invoice: InvoiceSettings;
+	'cover-letter': CoverLetterSettings;
 };
 
 export type DocumentType = keyof DocumentSettingsMap;
@@ -196,12 +222,45 @@ export const INVOICE_DEFAULTS: InvoiceSettings = {
 	signatureImage: '',
 };
 
+export const COVER_LETTER_DEFAULTS: CoverLetterSettings = {
+	companyName: 'M/S. SHREEJI CARETAKER COMPANY',
+	registeredAddress: 'N-33, GOVIND NAGAR, R.H.B. COLONY, KANKROLI\nDistt :-Rajsamand , Pin :-313342 ( Rajasthan )',
+	landline: '02952-297415',
+	phone: '9784785808',
+	email: 'shreejicaretaker2007@gmail.com',
+	refPrefix: 'SCC/',
+	recipientTitle: 'The Sr. General Manager',
+	salutation: 'Resp. Sir,',
+	subjectTemplate: 'Submitting {raOrdinal} R. A. Bill For {workTitle}',
+	introTemplate: 'The Invoice in Respect of {workTitle} for the Month of {month} is Submitting here with following document.',
+	enclosureList: [
+		'(A) Invoice for Month of {month}',
+		'(B) Attendance Sheet for month of {month}',
+		'(C) Wages Sheet for Month of {month}',
+		'(D) E-Payment Statement of {month}',
+		'(E) EPF ECR Statement of Month of {month}',
+		'(F) ESIC ECR Statement of Month of {month}',
+	].join('\n'),
+	paymentRequest: 'You are Requested to make a Payment an earliest please',
+	closing: 'Thanking You,',
+	signatoryCompany: 'M/S. Shreeji Caretaker Co.',
+	signatoryTitle: 'Proprietor / Manager',
+	signatureImage: '',
+	undertakingTitle: 'UNDERTAKING REGARDING LABOUR PAYMENT STATUTORY REQUIREMENT TO BE FURNISHED BY CONTRACTOR.',
+	contractorName: 'M/s. Shreeji Caretaker Company, Kankroli, Distt-Rajsamand ( Raj. )',
+	undertakingBody: 'This is Certify that we have made all labour payments for the Month of {month} As per Minimum wages of Central Govt. or State Govt. which is higher and fulfilled all statutory contractual requirement as per clause of Gem Contract and no other payment in this regard is pending from us. Further we confirm that all statutory requirement have been complied with by us and in case of any default is reported against us, we shall be solely responsible for the same.',
+	undertakingDeclaration: 'It is solemnly declare that the above information is correct to the best of my knowledge and belief.',
+	place: 'Rajsamand',
+	undertakingSignatory: 'For-Shreeji Caretaker Company\nSignature of Authorised Person',
+};
+
 export const DOCUMENT_DEFAULTS: DocumentSettingsMap = {
 	'salary-slip': SALARY_SLIP_DEFAULTS,
 	'appointment-letter': APPOINTMENT_LETTER_DEFAULTS,
 	'wage-register': WAGE_REGISTER_DEFAULTS,
 	'bank-letter': BANK_LETTER_DEFAULTS,
 	invoice: INVOICE_DEFAULTS,
+	'cover-letter': COVER_LETTER_DEFAULTS,
 };
 
 /** Earlier rate values, valid from `fromMonth` up to the month before `toMonth`. */
