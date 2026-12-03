@@ -1,6 +1,6 @@
 const https = require('https');
 const http = require('http');
-const { PDFDocument, rgb } = require('pdf-lib');
+const { PDFDocument, BlendMode, rgb } = require('pdf-lib');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const Employee = require('../models/Employee');
 const Location = require('../models/Location');
@@ -12,6 +12,13 @@ const {
   STATUTORY_FOLDER,
   uploadStatutoryFile,
 } = require('./cloudinaryService');
+const {
+  MATCH_STATUS,
+  buildBankEmployeeIndex,
+  matchBankTransaction,
+  matchBankStatementPage,
+  highlightRectsForBankStatementPage,
+} = require('./bankStatementMatchingService');
 const { httpError } = require('../utils/httpError');
 const { loadMupdf, openPdfDocument, renderPdfPageImage } = require('../utils/pdfPageRender');
 const { contentTypeForUpload, isPdfUpload } = require('../utils/statutoryUploadTypes');
@@ -125,44 +132,83 @@ function notExpiredFilter(now = new Date()) {
   };
 }
 
-async function extractPageTexts(buffer, password = '') {
-  const pdfParse = require('pdf-parse');
+async function extractPageTextsWithPdfJs(buffer, password = '') {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const data = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  const loadingTask = pdfjs.getDocument({
+    data,
+    ...(password ? { password } : {}),
+    useSystemFonts: true,
+    isEvalSupported: false,
+    verbosity: 0,
+  });
+  const doc = await loadingTask.promise;
   const pages = [];
-  const options = {
-    pagerender: async (pageData) => {
-      const content = await pageData.getTextContent();
-      const items = (content.items || []).map((item) => {
-        const transform = item.transform || [1, 0, 0, 1, 0, 0];
-        const str = String(item.str || '');
-        return {
-          str,
-          x: Number(transform[4]) || 0,
-          y: Number(transform[5]) || 0,
-          width: Number(item.width) || Math.max(str.length * 5, 8),
-          height: Number(item.height) || Math.abs(Number(transform[3]) || 0) || 10,
-        };
-      }).filter((item) => item.str && item.str.trim());
-      const text = items.map((item) => item.str.trim()).filter(Boolean).join(' ');
-      pages.push({ text, items });
-      return '';
-    },
-  };
-  if (password) options.password = password;
+  for (let pageNum = 1; pageNum <= doc.numPages; pageNum += 1) {
+    const page = await doc.getPage(pageNum);
+    const content = await page.getTextContent();
+    const items = (content.items || []).map((item) => {
+      const transform = item.transform || [1, 0, 0, 1, 0, 0];
+      const str = String(item.str || '');
+      return {
+        str,
+        x: Number(transform[4]) || 0,
+        y: Number(transform[5]) || 0,
+        width: Number(item.width) || Math.max(str.length * 5, 8),
+        height: Number(item.height) || Math.abs(Number(transform[3]) || 0) || 10,
+      };
+    }).filter((item) => item.str && item.str.trim());
+    const text = items.map((item) => item.str.trim()).filter(Boolean).join(' ');
+    pages.push({ text, items });
+  }
+  return pages;
+}
 
+async function extractPageTexts(buffer, password = '') {
   try {
-    await pdfParse(buffer, options);
+    const pages = await extractPageTextsWithPdfJs(buffer, password);
+    if (pages.length) return pages;
   } catch (error) {
     const message = String(error?.message || error || '');
     if (/password|encrypted|Encrypt/i.test(message)) {
       throw httpError(400, 'This PDF is password protected. Enter the correct password and try again.');
     }
+    // Fallback to pdf-parse if pdfjs-dist fails on an unusual legacy PDF.
+    try {
+      const pdfParse = require('pdf-parse');
+      const pages = [];
+      const options = {
+        pagerender: async (pageData) => {
+          const content = await pageData.getTextContent();
+          const items = (content.items || []).map((item) => {
+            const transform = item.transform || [1, 0, 0, 1, 0, 0];
+            const str = String(item.str || '');
+            return {
+              str,
+              x: Number(transform[4]) || 0,
+              y: Number(transform[5]) || 0,
+              width: Number(item.width) || Math.max(str.length * 5, 8),
+              height: Number(item.height) || Math.abs(Number(transform[3]) || 0) || 10,
+            };
+          }).filter((item) => item.str && item.str.trim());
+          const text = items.map((item) => item.str.trim()).filter(Boolean).join(' ');
+          pages.push({ text, items });
+          return '';
+        },
+      };
+      if (password) options.password = password;
+      await pdfParse(buffer, options);
+      if (pages.length) return pages;
+    } catch (fallbackError) {
+      const fbMsg = String(fallbackError?.message || fallbackError || '');
+      if (/password|encrypted|Encrypt/i.test(fbMsg)) {
+        throw httpError(400, 'This PDF is password protected. Enter the correct password and try again.');
+      }
+    }
     throw httpError(400, 'Could not read this PDF. Make sure it is a valid, readable file.');
   }
 
-  if (!pages.length) {
-    throw httpError(400, 'No readable pages were found in this PDF.');
-  }
-  return pages;
+  throw httpError(400, 'No readable pages were found in this PDF.');
 }
 
 function pageTextOf(page) {
@@ -472,46 +518,37 @@ function pickBestAccountMatches(employees, account, { minScore = 35 } = {}) {
 }
 
 /**
- * Bank match: location employee profile first name AND bank account must both
- * line up with the NEFT_OUT beneficiary + account. Name-only / account-only is not enough.
- * If several still remain after both checks, monthly wage breaks the tie.
+ * Strict, priority-based bank transaction match.
+ * Delegates to bankStatementMatchingService (Level 1 Account+IFSC -> Level 2 Account ->
+ * Level 3 Name+Location+Supporting; never auto-confirms name-only, masked, or fuzzy matches).
  */
-function resolveBankNeftEmployee({ beneficiary, account, amount }, indexes) {
-  const pool = indexes.employees || [];
-  if (!beneficiary || !account) return null;
+function resolveBankNeftEmployee(txInput, indexes) {
+  if (!txInput) return null;
+  const bankIndex = indexes?.bankIndex
+    || buildBankEmployeeIndex(indexes?.employees || [], {
+      locationMap: indexes?.locationMap || new Map(),
+      wages: indexes?.wages || new Map(),
+    });
+  const result = matchBankTransaction({
+    beneficiary: txInput.beneficiary,
+    accountNumber: txInput.accountNumber ?? txInput.account,
+    ifsc: txInput.ifsc ?? txInput.ifscCode ?? txInput.bankRoutingCode,
+    maskedAccountLast4: txInput.maskedAccountLast4,
+    location: txInput.location,
+    amount: txInput.amount,
+    phone: txInput.phone,
+    aadhaar: txInput.aadhaar,
+    rawText: txInput.rawText,
+  }, bankIndex);
 
-  // 1) First-name / soft name candidates from this NEFT beneficiary.
-  let candidates = pool.filter((employee) => (
-    firstNameMatchesBeneficiary(beneficiary, employee)
-    || neftBeneficiaryMatchesEmployee(beneficiary, employee)
-  ));
-  if (!candidates.length) return null;
-
-  // 2) Must also match profile bankAccountNumber vs statement account.
-  const byAccount = pickBestAccountMatches(candidates, account, { minScore: 35 });
-  if (!byAccount.length) return null;
-
-  if (byAccount.length === 1) {
-    return { employee: byAccount[0].employee, keyType: 'bank_name_account' };
+  if (result.status !== MATCH_STATUS.EXACT_MATCH || !result.matchedEmployee) {
+    return null;
   }
-
-  candidates = byAccount.map((row) => row.employee);
-
-  // 3) Still tied (rare) → monthly wage.
-  if (amount > 0 && indexes.wages?.size) {
-    const byWage = candidates.filter((employee) => (
-      amountsClose(indexes.wages.get(String(employee._id)), amount)
-    ));
-    if (byWage.length === 1) {
-      return { employee: byWage[0], keyType: 'bank_wage' };
-    }
-    if (byWage.length > 1) candidates = byWage;
-  }
-
-  if (candidates.length === 1) {
-    return { employee: candidates[0], keyType: 'bank_name_account' };
-  }
-  return null;
+  return {
+    employee: result.matchedEmployee,
+    keyType: result.matchingMethod,
+    matchResult: result,
+  };
 }
 
 /**
@@ -731,47 +768,65 @@ function findMatchesInPage(docType, pageInput, indexes, {
     return matched;
   }
 
-  // bank_statement — first name + profile account must both match the NEFT line.
-  const neftRegex = /NEFT_OUT:[^/]*\/([^/]*)\/[A-Z]{4}0[A-Z0-9]{6}\/([0-9]{9,18})(?:\s*-\s*([\d,]+\.\d{2}))?/gi;
-  let neftMatch = neftRegex.exec(compact);
-  while (neftMatch) {
-    const beneficiary = normalizePersonName(neftMatch[1] || '');
-    const account = neftMatch[2];
-    const amount = parseNeftAmount(neftMatch[3]);
-    const resolved = resolveBankNeftEmployee({ beneficiary, account, amount }, indexes);
+  // bank_statement — strict priority-based row matching (EXACT_MATCH only).
+  const bankIndex = indexes?.bankIndex
+    || buildBankEmployeeIndex(indexes?.employees || [], {
+      locationMap: indexes?.locationMap || new Map(),
+      wages: indexes?.wages || new Map(),
+    });
 
-    if (resolved?.employee) {
-      const { employee, keyType } = resolved;
-      matched.set(String(employee._id), employee);
+  if (Array.isArray(pageInput?.items) && pageInput.items.length > 0) {
+    const pageResult = matchBankStatementPage(pageInput, bankIndex);
+    for (const tx of pageResult.transactions) {
+      if (tx.status === MATCH_STATUS.EXACT_MATCH && tx.matchedEmployee) {
+        matched.set(String(tx.matchedEmployee._id), tx.matchedEmployee);
+      }
       if (debug) {
         logStatutoryMatch({
           docType: 'bank_statement',
-          pdfExtractedName: beneficiary || null,
-          matchedKey: account,
-          keyType,
-          employeeId: String(employee._id),
-          employeeName: employee.name,
-          locationId: employee.locationId ? String(employee.locationId) : null,
-          organizationId: employee.organizationId ? String(employee.organizationId) : null,
-          pdfStatus: 'neft_out',
-          amount,
-          wageAmount: indexes.wages?.get(String(employee._id)) || null,
-          nameVerified: beneficiary ? neftBeneficiaryMatchesEmployee(beneficiary, employee) : false,
+          status: tx.status,
+          matchingLevel: tx.matchingLevel,
+          matchingMethod: tx.matchingMethod,
+          confidenceScore: tx.confidenceScore,
+          matchedAccountNumber: tx.matchedAccountNumber,
+          matchedIFSC: tx.matchedIFSC,
+          reviewStatus: tx.reviewStatus,
+          employeeId: tx.matchedEmployeeId,
+          employeeName: tx.matchedEmployee?.name || null,
+          locationId: tx.matchedEmployee?.locationId ? String(tx.matchedEmployee.locationId) : null,
+          reasons: tx.matchingReasons,
         });
       }
-    } else if (debug && account) {
+    }
+    return matched;
+  }
+
+  // Fallback when plain page text (no PDF item coordinates) is passed directly
+  const neftRegex = /NEFT_OUT:[^/]*\/([^/]*)\/([A-Z]{4}0[A-Z0-9]{6})\/([0-9]{9,20})(?:\s*[-–]\s*([\d,]+\.\d{2}))?/gi;
+  let neftMatch = neftRegex.exec(compact);
+  while (neftMatch) {
+    const beneficiary = neftMatch[1] || '';
+    const ifsc = neftMatch[2] || '';
+    const accountNumber = neftMatch[3] || '';
+    const amount = parseNeftAmount(neftMatch[4]);
+    const txMatch = matchBankTransaction({ beneficiary, ifsc, accountNumber, amount }, bankIndex);
+
+    if (txMatch.status === MATCH_STATUS.EXACT_MATCH && txMatch.matchedEmployee) {
+      matched.set(String(txMatch.matchedEmployee._id), txMatch.matchedEmployee);
+    }
+    if (debug) {
       logStatutoryMatch({
         docType: 'bank_statement',
-        pdfExtractedName: beneficiary || null,
-        matchedKey: account,
-        keyType: 'bank_unresolved',
-        employeeId: null,
-        employeeName: null,
-        locationId: null,
-        organizationId: null,
-        pdfStatus: 'neft_out',
-        amount,
-        unresolved: true,
+        status: txMatch.status,
+        matchingLevel: txMatch.matchingLevel,
+        matchingMethod: txMatch.matchingMethod,
+        confidenceScore: txMatch.confidenceScore,
+        matchedAccountNumber: txMatch.matchedAccountNumber,
+        matchedIFSC: txMatch.matchedIFSC,
+        reviewStatus: txMatch.reviewStatus,
+        employeeId: txMatch.matchedEmployeeId,
+        employeeName: txMatch.matchedEmployee?.name || null,
+        reasons: txMatch.matchingReasons,
       });
     }
     neftMatch = neftRegex.exec(compact);
@@ -779,7 +834,7 @@ function findMatchesInPage(docType, pageInput, indexes, {
   return matched;
 }
 
-function buildEmployeeIndexes(employees, wages = new Map()) {
+function buildEmployeeIndexes(employees, wages = new Map(), locationMap = new Map()) {
   const uan = new Map();
   const esic = new Map();
   const account = new Map();
@@ -799,7 +854,8 @@ function buildEmployeeIndexes(employees, wages = new Map()) {
     const personName = normalizePersonName(employee.name);
     if (personName) name.set(personName, employee);
   }
-  return { uan, esic, account, name, employees: [...employees], wages };
+  const bankIndex = buildBankEmployeeIndex(employees, { locationMap, wages });
+  return { uan, esic, account, name, employees: [...employees], wages, locationMap, bankIndex };
 }
 
 /** Monthly FORM XVII net payment by employee id — used to break duplicate bank-name matches. */
@@ -986,44 +1042,21 @@ function parseNeftBand(bandText) {
 }
 
 /**
- * Bank highlight: yellow only when BOTH first name and profile account
- * match the (possibly wrapped) NEFT_OUT band.
+ * Bank highlight: full transaction-row yellow highlight ONLY for confirmed
+ * EXACT_MATCH transactions belonging to the target employees.
  */
-function highlightRectsForBankRows(items, employees, pageWidth = 595) {
+function highlightRectsForBankRows(items, employees, pageWidth = 595, options = {}) {
   if (!employees?.length || !items?.length) return [];
-
-  const eligible = employees.filter((employee) => (
-    employeeFirstName(employee).length >= 3
-    && digitsOnly(employee.bankAccountNumber).length >= 6
-  ));
-  if (!eligible.length) return [];
-
-  const rects = [];
-  for (const band of collectNeftOutBands(items)) {
-    const parsed = parseNeftBand(band.text);
-    if (!parsed) continue;
-
-    const matchedEmployee = eligible.find((employee) => (
-      firstNameMatchesBeneficiary(parsed.beneficiary, employee)
-      && accountMatchScore(employee.bankAccountNumber, parsed.account) >= 35
-    ));
-    if (!matchedEmployee) continue;
-
-    // Highlight the NEFT narrative lines (name + IFSC/account), not balance columns.
-    const accountTail = parsed.account.slice(-8);
-    const focusItems = band.items.filter((item) => {
-      const str = String(item.str || '');
-      if (/NEFT_OUT:/i.test(str)) return true;
-      if (digitsOnly(str).includes(accountTail)) return true;
-      if (/[A-Z]{4}0[A-Z0-9]{6}/i.test(str)) return true;
-      // Name-continuation fragments between the NEFT header and account line.
-      if (/[A-Za-z]{3,}/.test(str) && !/^(Cr|Dr)\.?$/i.test(str.trim())) return true;
-      return false;
-    });
-    const useItems = focusItems.length ? focusItems : band.items;
-    rects.push(rowRectFromItems(useItems, pageWidth));
-  }
-  return rects;
+  return highlightRectsForBankStatementPage(
+    { items },
+    employees,
+    options.bankIndex || {
+      pageWidth,
+      pageHeight: options.pageHeight || 842,
+      locationMap: options.locationMap || new Map(),
+      wages: options.wages || new Map(),
+    },
+  );
 }
 
 /** Normal (unrotated) pages — yellow bars on horizontal rows for this location's employees only. */
@@ -1064,7 +1097,7 @@ function highlightRectsForEmployees(items, employees, pageWidth = 595, options =
   if (!employees?.length || !items?.length) return [];
   const rotation = ((Number(options.rotation) || 0) % 360 + 360) % 360;
   if (options.docType === 'bank_statement') {
-    return highlightRectsForBankRows(items, employees, pageWidth);
+    return highlightRectsForBankRows(items, employees, pageWidth, options);
   }
   if (rotation === 90 || rotation === 270) {
     return highlightRectsForRotatedEcr(items, employees);
@@ -1107,7 +1140,8 @@ function drawHighlights(page, rects) {
       width: rect.width,
       height: rect.height,
       color: HIGHLIGHT_YELLOW,
-      opacity: 0.45,
+      opacity: 0.75,
+      blendMode: BlendMode.Multiply,
       borderWidth: 0,
     });
   }
@@ -1116,15 +1150,8 @@ function drawHighlights(page, rects) {
 async function pageHasExtractableText(buffer) {
   if (!buffer?.length) return false;
   try {
-    const pdfParse = require('pdf-parse');
-    let chars = 0;
-    await pdfParse(buffer, {
-      pagerender: async (pageData) => {
-        const content = await pageData.getTextContent();
-        chars += (content.items || []).map((item) => String(item.str || '').trim()).join(' ').length;
-        return '';
-      },
-    });
+    const pages = await extractPageTextsWithPdfJs(buffer);
+    const chars = pages.reduce((sum, page) => sum + String(page?.text || '').length, 0);
     return chars >= MIN_PAGE_TEXT_CHARS;
   } catch (_) {
     return false;
@@ -1167,22 +1194,28 @@ async function addOriginalPageWithHighlights(output, {
   renderDocCache,
   forceInclude = false,
   docType = '',
+  precomputedHighlights = null,
+  bankIndex = null,
 }) {
   if (!forceInclude && !employees?.length) return false;
   if (pageTextOf(pageData).length < MIN_PAGE_TEXT_CHARS && !forceInclude) return false;
 
   const pageSize = pageSizeOf(sourceDoc, pageIndex);
   const rotation = pageRotationOf(sourceDoc, pageIndex);
-  const highlightOpts = { rotation, pageHeight: pageSize.height || 842, docType };
-  let highlights = highlightRectsForEmployees(
-    pageData?.items || [],
-    employees || [],
-    pageSize.width || 595,
-    highlightOpts,
-  );
+  const highlightOpts = { rotation, pageHeight: pageSize.height || 842, docType, bankIndex };
+  const hasPrecomputed = Array.isArray(precomputedHighlights);
+  let highlights = hasPrecomputed
+    ? precomputedHighlights
+    : highlightRectsForEmployees(
+      pageData?.items || [],
+      employees || [],
+      pageSize.width || 595,
+      highlightOpts,
+    );
   // Page must still mention this location's employees (UAN / name / account),
-  // unless this is the forced bank header page.
+  // unless this is the forced bank header page or precomputed EXACT_MATCH highlights exist.
   if (!highlights.length && !forceInclude) {
+    if (docType === 'bank_statement') return false;
     const compact = compactPdfText(pageTextOf(pageData));
     const stillMatched = (employees || []).some((employee) => (
       textHasEmployeeName(compact, employee)
@@ -1209,7 +1242,7 @@ async function addOriginalPageWithHighlights(output, {
   if (canCopy && sourceDoc) {
     const [page] = await output.copyPages(sourceDoc, [pageIndex]);
     output.addPage(page);
-    if (!highlights.length) {
+    if (!hasPrecomputed && !highlights.length) {
       highlights = highlightRectsForEmployees(
         pageData?.items || [],
         employees,
@@ -1218,6 +1251,7 @@ async function addOriginalPageWithHighlights(output, {
           rotation: page.getRotation()?.angle || rotation,
           pageHeight: page.getSize().height,
           docType,
+          bankIndex,
         },
       );
     }
@@ -1226,7 +1260,7 @@ async function addOriginalPageWithHighlights(output, {
   }
 
   // Encrypted bank PDFs cannot be copied via pdf-lib — rasterize the ORIGINAL page with MuPDF
-  // as compact JPEG so Get All Documents downloads stay fast.
+  // as lossless PNG so text and highlights stay sharp.
   if (sourceBuffer?.length) {
     try {
       let renderDoc = renderDocCache?.get(sourceKey);
@@ -1237,10 +1271,10 @@ async function addOriginalPageWithHighlights(output, {
       }
       const rendered = await renderPdfPageImage(sourceBuffer, pageIndex, {
         password,
-        // High DPI + strong yellow; lossless PNG embed (no JPEG text blur).
+        // High DPI + bright yellow with multiply blend; lossless PNG embed.
         scale: 3,
         returnCanvas: true,
-        highlightFill: 'rgba(255, 210, 0, 0.62)',
+        highlightFill: 'rgba(255, 238, 88, 0.95)',
         highlights,
         doc: renderDoc,
       });
@@ -1262,6 +1296,7 @@ async function addOriginalPageWithHighlights(output, {
 async function buildLocationPdf(sourceDocs, sourcePages, sourceBuffers, pageRefs, {
   password = '',
   docType = '',
+  bankIndex = null,
 } = {}) {
   const output = await PDFDocument.create();
   let kept = 0;
@@ -1289,6 +1324,8 @@ async function buildLocationPdf(sourceDocs, sourcePages, sourceBuffers, pageRefs
       renderDocCache,
       forceInclude,
       docType,
+      precomputedHighlights: Array.isArray(ref.highlightRects) ? ref.highlightRects : null,
+      bankIndex,
     });
     if (!ok) continue;
     kept += 1;
@@ -1478,11 +1515,25 @@ async function distributeStatutoryDocuments(input) {
   const employees = await Employee.find({
     locationId: { $ne: null },
     status: 'active',
-  }).select('_id name organizationId locationId uan esicNumber bankAccountNumber').lean();
+  }).select('_id name organizationId locationId uan esicNumber bankAccountNumber bankRoutingCode bankAccountHolder phone aadhaarNumber status').lean();
+  const employeeLocationIds = [...new Set(employees.map((emp) => String(emp.locationId)).filter(Boolean))];
+  const preloadedLocations = employeeLocationIds.length
+    ? await Location.find({ _id: { $in: employeeLocationIds } }).select('_id name workName opNumber organizationId').lean()
+    : [];
+  const locationMap = new Map(preloadedLocations.map((location) => [String(location._id), location]));
   const wages = docType === 'bank_statement'
     ? await loadMonthlyWageIndex(month, uploadedBy)
     : new Map();
-  const indexes = buildEmployeeIndexes(employees, wages);
+  const indexes = buildEmployeeIndexes(employees, wages, locationMap);
+  const bankMatchSummary = docType === 'bank_statement'
+    ? {
+      exactMatchCount: 0,
+      reviewRequiredCount: 0,
+      unmatchedCount: 0,
+      nonEmployeeCount: 0,
+      reviewRequiredTransactions: [],
+    }
+    : null;
 
   for (let sourceIndex = 0; sourceIndex < files.length; sourceIndex += 1) {
     const file = files[sourceIndex];
@@ -1507,6 +1558,76 @@ async function distributeStatutoryDocuments(input) {
     totalPages += pageTexts.length;
 
     for (let pageIndex = 0; pageIndex < pageTexts.length; pageIndex += 1) {
+      if (docType === 'bank_statement') {
+        const pageSize = pageSizeOf(sourcePdf, pageIndex);
+        const pageResult = matchBankStatementPage(pageTexts[pageIndex], indexes.bankIndex, {
+          pageIndex,
+          pageWidth: pageSize.width || 595,
+          pageHeight: pageSize.height || 842,
+        });
+
+        bankMatchSummary.exactMatchCount += pageResult.exactMatches.length;
+        bankMatchSummary.reviewRequiredCount += pageResult.reviewRequired.length;
+        bankMatchSummary.unmatchedCount += pageResult.unmatched.length;
+        bankMatchSummary.nonEmployeeCount += pageResult.nonEmployee.length;
+        for (const tx of pageResult.reviewRequired) {
+          bankMatchSummary.reviewRequiredTransactions.push({
+            sourceFileName: sourceFileNames[sourceIndex],
+            pageNumber: pageIndex + 1,
+            rowIndex: tx.rowIndex,
+            rawText: tx.rawText,
+            status: tx.status,
+            matchingLevel: tx.matchingLevel,
+            matchingMethod: tx.matchingMethod,
+            confidenceScore: tx.confidenceScore,
+            matchingReasons: tx.matchingReasons,
+            reviewStatus: tx.reviewStatus,
+            candidateEmployeeIds: tx.candidateEmployeeIds,
+          });
+        }
+
+        if (!pageResult.exactMatches.length) continue;
+        matchedPages += 1;
+
+        // Group ONLY EXACT_MATCH employees and their exact full-row bounding boxes by location.
+        const locationGroups = new Map();
+        for (const tx of pageResult.exactMatches) {
+          const employee = tx.matchedEmployee;
+          if (!employee?.locationId) continue;
+          const locationKey = String(employee.locationId);
+          if (!locationGroups.has(locationKey)) {
+            locationGroups.set(locationKey, { employees: new Map(), highlightRects: [] });
+          }
+          const group = locationGroups.get(locationKey);
+          group.employees.set(String(employee._id), employee);
+          if (tx.bbox) group.highlightRects.push(tx.bbox);
+        }
+
+        for (const [locationKey, group] of locationGroups.entries()) {
+          const locationEmployees = [...group.employees.values()];
+          if (!locationEmployees.length) continue;
+          if (!byLocation.has(locationKey)) {
+            byLocation.set(locationKey, {
+              organizationId: locationEmployees[0].organizationId,
+              locationId: locationEmployees[0].locationId,
+              pageRefs: [],
+              employees: new Map(),
+            });
+          }
+          const bucket = byLocation.get(locationKey);
+          bucket.pageRefs.push({
+            sourceIndex,
+            pageIndex,
+            employees: locationEmployees,
+            highlightRects: group.highlightRects,
+          });
+          for (const employee of locationEmployees) {
+            bucket.employees.set(String(employee._id), employee);
+          }
+        }
+        continue;
+      }
+
       const matches = findMatchesInPage(docType, pageTexts[pageIndex], indexes);
       if (!matches.size) continue;
       matchedPages += 1;
@@ -1542,12 +1663,6 @@ async function distributeStatutoryDocuments(input) {
     }
   }
 
-  const locationIds = [...byLocation.keys()];
-  const locations = locationIds.length
-    ? await Location.find({ _id: { $in: locationIds } }).select('_id name workName opNumber organizationId').lean()
-    : [];
-  const locationMap = new Map(locations.map((location) => [String(location._id), location]));
-
   const results = [];
   for (const [locationKey, bucket] of byLocation.entries()) {
     const uniqueRefs = [];
@@ -1560,6 +1675,12 @@ async function distributeStatutoryDocuments(input) {
           const byId = new Map(existingRef.employees.map((employee) => [String(employee._id), employee]));
           for (const employee of ref.employees || []) byId.set(String(employee._id), employee);
           existingRef.employees = [...byId.values()];
+          if (Array.isArray(ref.highlightRects)) {
+            existingRef.highlightRects = [
+              ...(existingRef.highlightRects || []),
+              ...ref.highlightRects,
+            ];
+          }
         }
         continue;
       }
@@ -1568,12 +1689,13 @@ async function distributeStatutoryDocuments(input) {
         sourceIndex: ref.sourceIndex,
         pageIndex: ref.pageIndex,
         employees: [...(ref.employees || [])],
+        ...(Array.isArray(ref.highlightRects) ? { highlightRects: [...ref.highlightRects] } : {}),
       });
     }
 
-    // Bank statement packs always start with source page 1 (PNB header / account details).
+    // Bank statement packs always start with source page 1 (bank header / account details).
+    // Preserve ONLY exact highlightRects that actually matched on page 0 (never highlight unmatched rows).
     if (docType === 'bank_statement') {
-      const locationEmployees = [...bucket.employees.values()];
       const sourcesUsed = new Set(uniqueRefs.map((ref) => ref.sourceIndex));
       for (const sourceIndex of sourcesUsed) {
         if (!sourceBuffers[sourceIndex]?.length) continue;
@@ -1582,9 +1704,6 @@ async function distributeStatutoryDocuments(input) {
           const existing = uniqueRefs.find((item) => `${item.sourceIndex}:${item.pageIndex}` === headerKey);
           if (existing) {
             existing.forceInclude = true;
-            const byId = new Map((existing.employees || []).map((employee) => [String(employee._id), employee]));
-            for (const employee of locationEmployees) byId.set(String(employee._id), employee);
-            existing.employees = [...byId.values()];
           }
           continue;
         }
@@ -1592,7 +1711,8 @@ async function distributeStatutoryDocuments(input) {
         uniqueRefs.push({
           sourceIndex,
           pageIndex: 0,
-          employees: locationEmployees,
+          employees: [],
+          highlightRects: [],
           forceInclude: true,
         });
       }
@@ -1603,6 +1723,7 @@ async function distributeStatutoryDocuments(input) {
     const built = await buildLocationPdf(sourceDocs, sourcePages, sourceBuffers, uniqueRefs, {
       password,
       docType,
+      bankIndex: indexes.bankIndex,
     });
     if (!built?.buffer?.length) continue;
 
@@ -1766,6 +1887,7 @@ async function distributeStatutoryDocuments(input) {
       warning: pdfFileCount
         ? 'Files uploaded to Cloudinary. No location employees were found in the PDF(s). Check UAN, ESIC, or bank account numbers.'
         : 'Files uploaded to Cloudinary. Excel/CSV/image files are stored for the month; PDF is needed to split location pages.',
+      ...(bankMatchSummary ? { matchingSummary: bankMatchSummary } : {}),
       sources,
       locations: [],
     };
@@ -1781,6 +1903,7 @@ async function distributeStatutoryDocuments(input) {
     employeeCount: results.reduce((sum, row) => sum + row.matchedEmployeeCount, 0),
     retentionMonths: RETENTION_MONTHS,
     expiresAt,
+    ...(bankMatchSummary ? { matchingSummary: bankMatchSummary } : {}),
     sources,
     locations: results,
   };
@@ -1991,4 +2114,7 @@ module.exports = {
   loadMonthlyWageIndex,
   firstNameMatchesBeneficiary,
   highlightRectsForEmployees,
+  extractPageTexts,
+  loadSourcePdf,
+  buildLocationPdf,
 };

@@ -58,7 +58,8 @@ async function renderPdfPageImage(buffer, pageIndex, {
 
   if (highlights.length) {
     context.save();
-    // Stronger yellow so it survives print + JPEG; still translucent over text.
+    // Multiply keeps black PDF text 100% crisp while highlighting the full row in yellow.
+    context.globalCompositeOperation = 'multiply';
     context.fillStyle = highlightFill;
     for (const rect of highlights) {
       const x = (Number(rect.x) || 0) * scale;
