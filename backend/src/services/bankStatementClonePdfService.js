@@ -400,7 +400,9 @@ async function generateLocationBankStatementClonePdf({ organizationId, locationI
     BankStatementTransaction.find({
       month,
       locationId,
+      ...(organizationId ? { organizationId } : {}),
       status: 'EXACT_MATCH',
+      expiresAt: { $gt: new Date() },
     })
       .sort({ pageNumber: 1, rowIndex: 1, createdAt: 1 })
       .lean(),

@@ -537,8 +537,10 @@ function LocationGetAllDocumentsPage({
 					<SimpleGrid columns={{ base: 1, md: 2 }} spacing={3.5}>
 						{DOCUMENTS.map((doc, index) => {
 							const isOn = enabled[doc.key];
-							const isStatutory = doc.key === 'bank_statement' || doc.key === 'epf_ecr' || doc.key === 'esic';
-							const ready = isStatutory ? statutoryReady[doc.key] : undefined;
+							const statutoryKey: StatutoryDocType | null =
+								doc.key === 'bank_statement' || doc.key === 'epf_ecr' || doc.key === 'esic' ? doc.key : null;
+							const isStatutory = statutoryKey !== null;
+							const ready = statutoryKey ? statutoryReady[statutoryKey] : undefined;
 							return (
 								<Flex
 									key={doc.key}
