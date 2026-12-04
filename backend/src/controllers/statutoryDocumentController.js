@@ -3,8 +3,10 @@ const {
   distributeStatutoryDocuments,
   getStatutoryDocumentFile,
   getStatutorySourceFile,
+  listBankStatementTransactions,
   listStatutoryDocuments,
 } = require('../services/statutoryDocumentService');
+const { generateLocationBankStatementClonePdf } = require('../services/bankStatementClonePdfService');
 const { httpError } = require('../utils/httpError');
 const { contentTypeForUpload, inlineContentDisposition } = require('../utils/statutoryUploadTypes');
 
@@ -74,4 +76,32 @@ async function removeSource(req, res) {
   res.json(result);
 }
 
-module.exports = { distribute, list, download, downloadSource, removeSource };
+async function listBankTransactions(req, res) {
+  const result = await listBankStatementTransactions({
+    month: typeof req.query.month === 'string' ? req.query.month : undefined,
+    status: typeof req.query.status === 'string' ? req.query.status : undefined,
+    locationId: typeof req.query.locationId === 'string' ? req.query.locationId : undefined,
+    organizationId: typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined,
+    search: typeof req.query.search === 'string' ? req.query.search : undefined,
+  });
+  res.json(result);
+}
+
+async function downloadBankStatementClone(req, res) {
+  const document = await generateLocationBankStatementClonePdf({
+    organizationId: req.params.organizationId,
+    locationId: req.params.locationId,
+    month: req.params.month,
+  });
+  return sendInlineFile(res, document);
+}
+
+module.exports = {
+  distribute,
+  list,
+  download,
+  downloadSource,
+  removeSource,
+  listBankTransactions,
+  downloadBankStatementClone,
+};

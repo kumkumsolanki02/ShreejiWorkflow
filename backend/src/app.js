@@ -150,6 +150,9 @@ function createApp() {
       return next(error);
     }
     const statusCode = error.statusCode || (error.code === 11000 ? 409 : 500);
+    if (statusCode === 500 && process.env.NODE_ENV !== 'test') {
+      console.error('[API 500]', req.method, req.originalUrl, error);
+    }
     const message = error.code === 11000
       ? error.keyPattern?.email
         ? 'An account with this email already exists.'

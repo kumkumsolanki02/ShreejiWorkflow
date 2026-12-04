@@ -6,6 +6,7 @@ const Employee = require('../models/Employee');
 const Location = require('../models/Location');
 const LocationStatutoryDocument = require('../models/LocationStatutoryDocument');
 const StatutorySourceUpload = require('../models/StatutorySourceUpload');
+const BankStatementTransaction = require('../models/BankStatementTransaction');
 const {
   deleteStatutoryPdf,
   isCloudinaryConfigured,
@@ -18,6 +19,7 @@ const {
   matchBankTransaction,
   matchBankStatementPage,
   highlightRectsForBankStatementPage,
+  parseBankStatementHeader,
 } = require('./bankStatementMatchingService');
 const { httpError } = require('../utils/httpError');
 const { loadMupdf, openPdfDocument, renderPdfPageImage } = require('../utils/pdfPageRender');
@@ -134,7 +136,8 @@ function notExpiredFilter(now = new Date()) {
 
 async function extractPageTextsWithPdfJs(buffer, password = '') {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const data = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  // Copy into a standalone Uint8Array so pdfjs-dist never detaches/mutates the caller's Buffer.
+  const data = new Uint8Array(buffer);
   const loadingTask = pdfjs.getDocument({
     data,
     ...(password ? { password } : {}),
@@ -1435,6 +1438,7 @@ async function appendSourceUploads({ month, docType, files, uploadedBy, expiresA
       matchedEmployeeCount: stats.matchedEmployeeCount || 0,
       matchedPages: stats.matchedPages || 0,
       sourceFileNames: [fileName],
+      ...(stats.statementHeaders?.[index] ? { statementHeader: stats.statementHeaders[index] } : {}),
       uploadedBy,
     });
     saved.push(mapSourceRow(row));
@@ -1534,6 +1538,9 @@ async function distributeStatutoryDocuments(input) {
       reviewRequiredTransactions: [],
     }
     : null;
+  const bankTransactionsToSave = [];
+  const bankPdfSourceNames = [];
+  const statementHeaders = [];
 
   for (let sourceIndex = 0; sourceIndex < files.length; sourceIndex += 1) {
     const file = files[sourceIndex];
@@ -1555,16 +1562,56 @@ async function distributeStatutoryDocuments(input) {
     sourcePages.push(pageTexts);
     sourceBuffers.push(file.buffer);
     pageCounts.push(pageTexts.length);
+    statementHeaders[sourceIndex] = docType === 'bank_statement'
+      ? parseBankStatementHeader(pageTextOf(pageTexts[0]))
+      : null;
     totalPages += pageTexts.length;
 
     for (let pageIndex = 0; pageIndex < pageTexts.length; pageIndex += 1) {
       if (docType === 'bank_statement') {
+        if (pageIndex === 0) bankPdfSourceNames.push(sourceFileNames[sourceIndex]);
         const pageSize = pageSizeOf(sourcePdf, pageIndex);
         const pageResult = matchBankStatementPage(pageTexts[pageIndex], indexes.bankIndex, {
           pageIndex,
           pageWidth: pageSize.width || 595,
           pageHeight: pageSize.height || 842,
         });
+
+        for (const tx of pageResult.transactions) {
+          const matchedEmp = tx.matchedEmployee || null;
+          const empLocId = matchedEmp?.locationId ? String(matchedEmp.locationId) : '';
+          const locDoc = empLocId ? locationMap.get(empLocId) : null;
+          bankTransactionsToSave.push({
+            month,
+            sourceFileName: String(sourceFileNames[sourceIndex] || '').slice(0, 250),
+            pageNumber: pageIndex + 1,
+            rowIndex: tx.rowIndex,
+            txnNo: String(tx.parsed?.txnNo || '').slice(0, 40),
+            chequeNo: String(tx.parsed?.chequeNo || '-').slice(0, 40),
+            balance: String(tx.parsed?.balance || '').slice(0, 60),
+            cleanDescription: String(tx.parsed?.cleanDescription || '').slice(0, 2000),
+            transactionDate: String(tx.parsed?.transactionDate || '').slice(0, 40),
+            particulars: String(tx.rawText || '').slice(0, 4000),
+            beneficiaryName: String(tx.parsed?.beneficiary || '').slice(0, 200),
+            accountNumber: String(tx.matchedAccountNumber || tx.parsed?.accountNumber || '').slice(0, 40),
+            ifsc: String(tx.matchedIFSC || tx.parsed?.ifsc || '').slice(0, 20),
+            maskedAccountLast4: String(tx.parsed?.maskedAccountLast4 || '').slice(0, 8),
+            amount: Number(tx.parsed?.amount) || 0,
+            status: tx.status,
+            matchingLevel: tx.matchingLevel,
+            matchingMethod: String(tx.matchingMethod || 'UNMATCHED').slice(0, 80),
+            confidenceScore: Number(tx.confidenceScore) || 0,
+            matchingReasons: Array.isArray(tx.matchingReasons) ? tx.matchingReasons.slice(0, 10) : [],
+            reviewStatus: String(tx.reviewStatus || '').slice(0, 40),
+            matchedEmployeeId: matchedEmp?._id || null,
+            matchedEmployeeName: String(matchedEmp?.name || '').slice(0, 120),
+            organizationId: matchedEmp?.organizationId || null,
+            locationId: matchedEmp?.locationId || null,
+            locationName: String(locDoc?.name || locDoc?.workName || '').slice(0, 200),
+            uploadedBy: uploadedBy || null,
+            expiresAt,
+          });
+        }
 
         bankMatchSummary.exactMatchCount += pageResult.exactMatches.length;
         bankMatchSummary.reviewRequiredCount += pageResult.reviewRequired.length;
@@ -1660,6 +1707,21 @@ async function distributeStatutoryDocuments(input) {
           bucket.employees.set(String(employee._id), employee);
         }
       }
+    }
+  }
+
+  // Persist extracted bank statement rows into MongoDB table for viewing & cloned location PDF generation.
+  if (docType === 'bank_statement' && bankPdfSourceNames.length > 0) {
+    if (replaceLocationDocs) {
+      await BankStatementTransaction.deleteMany({ month });
+    } else {
+      await BankStatementTransaction.deleteMany({
+        month,
+        sourceFileName: { $in: bankPdfSourceNames },
+      });
+    }
+    if (bankTransactionsToSave.length > 0) {
+      await BankStatementTransaction.insertMany(bankTransactionsToSave);
     }
   }
 
@@ -1831,12 +1893,14 @@ async function distributeStatutoryDocuments(input) {
       expiresAt,
       stats: {
         pageCounts,
+        statementHeaders,
         locationCount: results.length,
         matchedEmployeeCount,
         matchedPages,
       },
     });
   } else {
+    const firstHeader = statementHeaders.find((h) => h && Object.values(h).some(Boolean)) || null;
     await StatutorySourceUpload.updateMany(
       { month, docType },
       {
@@ -1845,6 +1909,7 @@ async function distributeStatutoryDocuments(input) {
           matchedEmployeeCount,
           matchedPages,
           expiresAt,
+          ...(firstHeader ? { statementHeader: firstHeader } : {}),
         },
       },
     );
@@ -1958,6 +2023,87 @@ async function listStatutoryDocuments({ month, docType, organizationId, location
     documents: rows.map((row) => mapLocationRow(row, locationMap)),
     sources: sources.map(mapSourceRow),
   };
+}
+
+async function listBankStatementTransactions({
+  month,
+  status,
+  locationId,
+  organizationId,
+  search,
+} = {}) {
+  const filter = { ...notExpiredFilter() };
+  if (month) filter.month = month;
+  if (status && status !== 'ALL') filter.status = status;
+  if (locationId) filter.locationId = locationId;
+  if (organizationId) filter.organizationId = organizationId;
+  if (search && String(search).trim()) {
+    const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escaped, 'i');
+    filter.$or = [
+      { matchedEmployeeName: regex },
+      { beneficiaryName: regex },
+      { accountNumber: regex },
+      { ifsc: regex },
+      { locationName: regex },
+      { particulars: regex },
+    ];
+  }
+
+  const rows = await BankStatementTransaction.find(filter)
+    .sort({ pageNumber: 1, rowIndex: 1, createdAt: 1 })
+    .lean();
+
+  const summary = {
+    total: rows.length,
+    exactMatch: 0,
+    reviewRequired: 0,
+    unmatched: 0,
+    nonEmployee: 0,
+    totalAmount: 0,
+  };
+
+  const transactions = rows.map((row) => {
+    if (row.status === 'EXACT_MATCH') {
+      summary.exactMatch += 1;
+      summary.totalAmount += Number(row.amount) || 0;
+    } else if (row.status === 'REVIEW_REQUIRED') {
+      summary.reviewRequired += 1;
+    } else if (row.status === 'NON_EMPLOYEE_TRANSACTION') {
+      summary.nonEmployee += 1;
+    } else {
+      summary.unmatched += 1;
+    }
+
+    return {
+      id: String(row._id),
+      month: row.month,
+      sourceFileName: row.sourceFileName || '',
+      pageNumber: row.pageNumber || 1,
+      rowIndex: row.rowIndex || 0,
+      transactionDate: row.transactionDate || '',
+      particulars: row.particulars || '',
+      beneficiaryName: row.beneficiaryName || '',
+      accountNumber: row.accountNumber || '',
+      ifsc: row.ifsc || '',
+      maskedAccountLast4: row.maskedAccountLast4 || '',
+      amount: Number(row.amount) || 0,
+      status: row.status,
+      matchingLevel: row.matchingLevel || 6,
+      matchingMethod: row.matchingMethod || 'UNMATCHED',
+      confidenceScore: row.confidenceScore || 0,
+      matchingReasons: row.matchingReasons || [],
+      reviewStatus: row.reviewStatus || '',
+      matchedEmployeeId: row.matchedEmployeeId ? String(row.matchedEmployeeId) : null,
+      matchedEmployeeName: row.matchedEmployeeName || '',
+      organizationId: row.organizationId ? String(row.organizationId) : null,
+      locationId: row.locationId ? String(row.locationId) : null,
+      locationName: row.locationName || '',
+      createdAt: row.createdAt,
+    };
+  });
+
+  return { transactions, summary };
 }
 
 async function resolveDocumentBuffer(document) {
@@ -2091,6 +2237,7 @@ module.exports = {
   distributeStatutoryDocuments,
   reprocessStatutoryDocuments,
   listStatutoryDocuments,
+  listBankStatementTransactions,
   getStatutoryDocumentFile,
   getStatutorySourceFile,
   deleteStatutorySource,

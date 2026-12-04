@@ -19,6 +19,9 @@ const {
   loadSourcePdf,
   buildLocationPdf,
 } = require('../src/services/statutoryDocumentService');
+const {
+  buildClonedBankStatementPdfBuffer,
+} = require('../src/services/bankStatementClonePdfService');
 
 function makeEmployee(overrides = {}) {
   return {
@@ -357,9 +360,9 @@ test('11. Name match NEVER overrides a conflicting full bank account number', ()
   assert.equal(res.matchedEmployeeId, null);
   assert.equal(res.reviewStatus, REVIEW_STATUS.PENDING_REVIEW);
 
-  // Also test IFSC conflict on same account number
+  // Also test IFSC conflict on same account number when beneficiary name does NOT confirm the owner
   const resIfscConflict = matchBankTransaction({
-    beneficiary: 'Rahul Kumar',
+    beneficiary: 'Unknown Vendor',
     accountNumber: '123456789012',
     ifsc: 'HDFC0009999',
   }, index);
@@ -662,4 +665,74 @@ test('19. Matching never creates or mutates employee records and respects inacti
   assert.equal(unknownRes.status, MATCH_STATUS.UNMATCHED);
   assert.equal(employees.length, 2);
   assert.equal(JSON.stringify(employees), snapshotBefore);
+});
+
+// ---------------------------------------------------------------------------
+// 21. Transaction amount is taken after the date-dash, never the running balance
+// ---------------------------------------------------------------------------
+test('21. Amount is the transaction amount, not the running balance printed on the row', () => {
+  const { parseBankTransactionText } = require('../src/services/bankStatementMatchingService');
+  const parsed = parseBankTransactionText(
+    'NEFT_OUT:PUNBQ26286298684/PRITHAVIPAL 31,83,234.70 T43571983 13-10-2026 - 21,275.00 SINGH /SBIN0014133/35354687670 Cr.',
+  );
+  assert.equal(parsed.amount, 21275);
+  assert.equal(parsed.accountNumber, '35354687670');
+  assert.equal(parsed.ifsc, 'SBIN0014133');
+  assert.equal(parsed.transactionDate, '13-10-2026');
+
+  const parsed2 = parseBankTransactionText(
+    'NEFT_OUT:PUNBO26282212483/JAGDEESH 6,49,076.13 T26313893 09-10-2026 - 875.00 SINGH /SBIN0007929/40932160966 Cr.',
+  );
+  assert.equal(parsed2.amount, 875);
+});
+
+test('20. Cloned Bank Statement PDF builds cleanly with original bank header and DB rows', async () => {
+  const built = await buildClonedBankStatementPdfBuffer({
+    organizationName: 'Shreeji Caretaker Company',
+    locationName: 'Law Garden',
+    locationOpNumber: 'OP-101',
+    month: '2026-11',
+    statementHeader: {
+      accountNumber: '409100C100000077',
+      branchName: 'RAJSAMAND (KAKROLI)',
+      bankAddress: 'JK MOD STATION ROAD',
+      branchPin: '313324',
+      branchIfsc: 'PUNB0409100',
+      accountName: 'SHREEJI CARETAKER COMPANY PROP PRAHLAD SINGH SOLANKI',
+      customerAddress: 'GOVIND NAGAR HOUSING BOARD RAJSAMAND',
+      customerPin: '313324',
+      nominee: 'HEERA KUNWAR',
+      statementPeriod: '01-10-2026 to 15-10-2026',
+    },
+    transactions: [
+      {
+        txnNo: 'T43571983',
+        transactionDate: '13-10-2026',
+        cleanDescription: 'NEFT_OUT:PUNBQ26286298684/PRITHAVIPAL SINGH /SBIN0014133/35354687670',
+        chequeNo: '-',
+        amount: 21275,
+        balance: '31,83,234.70 Cr.',
+      },
+      {
+        txnNo: 'T43571551',
+        transactionDate: '13-10-2026',
+        cleanDescription: 'NEFT_OUT:PUNBQ26286298679/SANTOSH KUMAR /SBIN0011411/38326582589',
+        chequeNo: '-',
+        amount: 21275,
+        balance: '32,04,509.70 Cr.',
+      },
+    ],
+  });
+
+  assert.ok(Buffer.isBuffer(built.buffer) && built.buffer.length > 500);
+  assert.equal(built.pageCount, 1);
+  assert.equal(built.totalAmount, 42550);
+
+  const extracted = await extractPageTexts(built.buffer);
+  assert.equal(extracted.length, 1);
+  assert.ok(extracted[0].text.includes('Account Statement for Account Number 409100C100000077'));
+  assert.ok(extracted[0].text.includes('T43571983'));
+  assert.ok(extracted[0].text.includes('21,275.00'));
+  assert.ok(extracted[0].text.includes('31,83,234.70 Cr.'));
+  assert.ok(extracted[0].text.includes('Page No 1'));
 });

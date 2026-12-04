@@ -268,14 +268,81 @@ function buildBankEmployeeIndex(employees = [], { locationMap = new Map(), wages
   };
 }
 
+function cleanExtractedBeneficiary(raw) {
+  return String(raw || '')
+    .replace(/\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/g, ' ')
+    .replace(/\b\d{2}[\/\-]\d{2}[\/\-]\d{2,4}\b/g, ' ')
+    .replace(/\b[A-Z]\d{6,12}\b/g, ' ')
+    .replace(/\b(?:Cr|Dr)\.?\b/gi, ' ')
+    .replace(/[-–]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function beneficiaryMatchesAccountOwner(normBeneficiary, entry) {
+  if (!normBeneficiary || !entry?.normName) return false;
+  if (normBeneficiary === entry.normName) return true;
+  if (entry.normHolderName && normBeneficiary === entry.normHolderName) return true;
+  const compactB = normBeneficiary.replace(/\s+/g, '');
+  const compactE = entry.normName.replace(/\s+/g, '');
+  if (compactB && compactE && (compactB === compactE || compactB.includes(compactE) || compactE.includes(compactB))) {
+    return true;
+  }
+  const bTokens = normBeneficiary.split(' ').filter((t) => t.length >= 2);
+  const eTokens = entry.normName.split(' ').filter((t) => t.length >= 2);
+  if (!bTokens.length || !eTokens.length) return false;
+  // First token (first name >= 3 chars) matches or majority of employee tokens appear in beneficiary
+  if (eTokens[0].length >= 3 && bTokens.includes(eTokens[0])) return true;
+  const overlap = eTokens.filter((t) => bTokens.includes(t)).length;
+  return overlap >= Math.ceil(eTokens.length / 2) && overlap >= 1;
+}
+
+/**
+ * Parse account statement header metadata (Account Number, Branch Details, Customer Details,
+ * Statement Period) from Page 1 of an uploaded bank statement PDF.
+ */
+function parseBankStatementHeader(page1Text) {
+  const text = String(page1Text || '').replace(/\s+/g, ' ').trim();
+  if (!text) return {};
+
+  const pick = (regex) => {
+    const m = regex.exec(text);
+    return m?.[1] ? m[1].replace(/\s+/g, ' ').trim() : '';
+  };
+
+  return {
+    accountNumber: pick(/Account\s+Statement\s+for\s+Account\s+Number\s+([A-Z0-9]+)/i),
+    branchName: pick(/Branch\s+Name\s*:\s*(.+?)(?=\s+Bank\s+Address\s*:|\s+IFSC\s+Code\s*:|$)/i),
+    bankAddress: pick(/Bank\s+Address\s*:\s*(.+?)(?=\s+City\s*:|\s+Pin\s*:|\s+IFSC\s+Code\s*:|$)/i),
+    branchCity: pick(/Bank\s+Address\s*:.*?City\s*:\s*([^:]*?)(?=\s*Pin\s*:|\s+IFSC\s+Code\s*:|$)/i),
+    branchPin: pick(/Bank\s+Address\s*:.*?Pin\s*:\s*(\d{5,8})/i),
+    branchIfsc: pick(/IFSC\s+Code\s*:\s*([A-Z]{4}0[A-Z0-9]{6})/i),
+    accountName: pick(/Account\s+Name\s*:\s*(.+?)(?=\s+Customer\s+Address\s*:|\s+Nominee\s*:|$)/i),
+    customerAddress: pick(/Customer\s+Address\s*:\s*(.+?)(?=\s+City\s*:|\s+Pin\s*:|\s+Nominee\s*:|$)/i),
+    customerCity: pick(/Customer\s+Address\s*:.*?City\s*:\s*([^:]*?)(?=\s*Pin\s*:|\s+Nominee\s*:|$)/i),
+    customerPin: pick(/Customer\s+Address\s*:.*?Pin\s*:\s*(\d{5,8})/i),
+    nominee: pick(/Nominee\s*:\s*(.+?)(?=\s+Statement\s+Period\s*:|\s+Txn\s+No\.|$)/i),
+    statementPeriod: pick(/Statement\s+Period\s*:\s*(.+?)(?=\s+Txn\s+No\.|\s+S\d{5,}|\s+T\d{5,}|\s+U\d{5,}|$)/i),
+  };
+}
+
 /**
  * Parse a bank transaction's raw text into structured fields.
  * Preserves leading zeros on account numbers and distinguishes masked accounts from full accounts.
  */
 function parseBankTransactionText(rawText) {
   const text = String(rawText || '').replace(/\s+/g, ' ').trim();
+  const dateMatch = DATE_START_REGEX.exec(text) || /\b(\d{2}[\/-]\d{2}[\/-]\d{4})\b/.exec(text);
+  const txnNoMatch = /\b([A-Z]\d{6,12})\b/.exec(text);
+  const balanceMatch = /\b(\d{1,3}(?:,\d{2,3})*\.\d{2})\b/.exec(text);
+  const crDrMatch = /\b(Cr|Dr)\.?\b/i.exec(text);
   const result = {
     rawText: text,
+    txnNo: txnNoMatch ? txnNoMatch[1] : '',
+    chequeNo: '-',
+    balance: balanceMatch ? `${balanceMatch[1]}${crDrMatch ? ` ${crDrMatch[1]}.` : ''}` : '',
+    cleanDescription: '',
+    transactionDate: dateMatch ? (dateMatch[1] || dateMatch[0]).trim() : '',
     beneficiary: '',
     accountNumber: '',
     ifsc: '',
@@ -299,7 +366,7 @@ function parseBankTransactionText(rawText) {
   // 3. Pattern: NEFT_OUT:REF/BENEFICIARY/IFSC/ACCOUNT [- AMOUNT]
   const neftOut = /NEFT_OUT:[^/]*\/([^/]+)\/([A-Z]{4}0[A-Z0-9]{6})\/(\d{9,20})(?:\s*[-–]\s*([\d,]+\.\d{2}))?/i.exec(text);
   if (neftOut) {
-    result.beneficiary = neftOut[1].replace(/\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/g, ' ').replace(/\s+/g, ' ').trim();
+    result.beneficiary = cleanExtractedBeneficiary(neftOut[1]);
     result.ifsc = normalizeIFSC(neftOut[2]);
     result.accountNumber = normalizeAccountNumber(neftOut[3]);
     if (neftOut[4]) result.amount = parseAmountValue(neftOut[4]);
@@ -309,8 +376,7 @@ function parseBankTransactionText(rawText) {
   if (!result.accountNumber) {
     const neftNoIfsc = /(?:NEFT_OUT|IMPS_OUT|RTGS_OUT):[^/]*\/([^/]+)\/(\d{9,20})(?:\b|$)/i.exec(text);
     if (neftNoIfsc) {
-      result.beneficiary = result.beneficiary
-        || neftNoIfsc[1].replace(/\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/g, ' ').replace(/\s+/g, ' ').trim();
+      result.beneficiary = result.beneficiary || cleanExtractedBeneficiary(neftNoIfsc[1]);
       result.accountNumber = normalizeAccountNumber(neftNoIfsc[2]);
     }
   }
@@ -352,11 +418,16 @@ function parseBankTransactionText(rawText) {
     }
   }
 
-  // 8. Extract monetary amount if not already captured (first currency-like number with 2 decimals)
+  // 8. Transaction amount. Statements print the running balance before the reference, and the
+  // transaction amount after "DD-MM-YYYY -". Never fall back to the first decimal on the row, since
+  // that is usually the balance.
   if (!result.amount) {
-    const amounts = text.match(/\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/g);
-    if (amounts && amounts.length) {
-      result.amount = parseAmountValue(amounts[0]);
+    const afterDate = /\d{2}-\d{2}-\d{4}\s*[-–]\s*([\d,]+\.\d{2})\b/.exec(text);
+    if (afterDate) {
+      result.amount = parseAmountValue(afterDate[1]);
+    } else {
+      const dashAmount = /\s[-–]\s*([\d,]+\.\d{2})\s*(?:Cr|Dr)\.?(?:\s|$)/i.exec(text);
+      if (dashAmount) result.amount = parseAmountValue(dashAmount[1]);
     }
   }
 
@@ -365,6 +436,21 @@ function parseBankTransactionText(rawText) {
   if (phoneMatch) {
     result.phone = phoneMatch[1];
   }
+
+  // 10. Reconstruct clean PNB-style description (removing inline balance, txnNo, date, amount, Cr/Dr)
+  let cleanDesc = text;
+  if (result.txnNo) cleanDesc = cleanDesc.replace(new RegExp(`\\b${result.txnNo}\\b`, 'g'), ' ');
+  if (result.transactionDate) {
+    cleanDesc = cleanDesc.replace(new RegExp(result.transactionDate.replace(/[-/]/g, '[-/]'), 'g'), ' ');
+  }
+  cleanDesc = cleanDesc
+    .replace(/\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/g, ' ')
+    .replace(/\b(?:Cr|Dr)\.?\b/gi, ' ')
+    .replace(/\s+[-–]\s+/g, ' ')
+    .replace(/\s+\//g, '/')
+    .replace(/\s+/g, ' ')
+    .trim();
+  result.cleanDescription = cleanDesc || text;
 
   return result;
 }
@@ -524,6 +610,24 @@ function matchBankTransaction(txInput, index) {
     if (byAccOnly.length > 0) {
       const conflictingIfsc = byAccOnly.filter((entry) => entry.normIfsc && entry.normIfsc !== tx.ifsc);
       if (conflictingIfsc.length > 0) {
+        // If a SINGLE active employee owns this exact full account number AND the statement
+        // beneficiary name also confirms that employee, confirm at Level 2 (handles outdated/placeholder IFSCs).
+        if (byAccOnly.length === 1 && beneficiaryMatchesAccountOwner(normName, byAccOnly[0])) {
+          const winner = byAccOnly[0];
+          return buildMatchResult({
+            status: MATCH_STATUS.EXACT_MATCH,
+            matchedEntry: winner,
+            matchingLevel: 2,
+            matchingMethod: MATCHING_METHOD.EXACT_ACCOUNT_ONLY,
+            confidenceScore: 95,
+            matchedAccountNumber: winner.normAccount,
+            matchedIFSC: tx.ifsc,
+            matchingReasons: [
+              `Exact full bank account number (${winner.normAccount}) and beneficiary name matched single active employee (statement IFSC ${tx.ifsc} differs from stored IFSC ${winner.normIfsc})`,
+            ],
+            reviewStatus: REVIEW_STATUS.CONFIRMED,
+          });
+        }
         return buildMatchResult({
           status: MATCH_STATUS.REVIEW_REQUIRED,
           matchingLevel: 1,
@@ -1057,6 +1161,7 @@ function matchBankStatementPage(pageInput, index, {
       pageIndex,
       rowIndex: row.rowIndex,
       rawText: row.rawText,
+      parsed: row.parsed,
       bbox: row.bbox,
       shouldHighlight: match.status === MATCH_STATUS.EXACT_MATCH && Boolean(row.bbox),
       ...match,
@@ -1111,6 +1216,7 @@ module.exports = {
   normalizeName,
   normalizeLocation,
   extractMaskedAccountLast4,
+  parseBankStatementHeader,
   parseBankTransactionText,
   buildBankEmployeeIndex,
   matchBankTransaction,

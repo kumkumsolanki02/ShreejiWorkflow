@@ -1,7 +1,15 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const multer = require('multer');
-const { distribute, download, downloadSource, list, removeSource } = require('../controllers/statutoryDocumentController');
+const {
+  distribute,
+  download,
+  downloadBankStatementClone,
+  downloadSource,
+  list,
+  listBankTransactions,
+  removeSource,
+} = require('../controllers/statutoryDocumentController');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { httpError } = require('../utils/httpError');
 const { isAllowedStatutoryUpload } = require('../utils/statutoryUploadTypes');
@@ -38,9 +46,11 @@ function requireDatabase(req, res, next) {
 
 router.use(requireAuth, requireRole('admin'), requireDatabase);
 router.get('/', list);
+router.get('/bank-transactions', listBankTransactions);
 router.post('/distribute', parseStatutoryUpload, distribute);
 router.get('/sources/:sourceId/file', downloadSource);
 router.delete('/sources/:sourceId', removeSource);
+router.get('/:organizationId/:locationId/:month/bank-statement-clone/file', downloadBankStatementClone);
 router.get('/:organizationId/:locationId/:month/:docType/file', download);
 
 module.exports = router;

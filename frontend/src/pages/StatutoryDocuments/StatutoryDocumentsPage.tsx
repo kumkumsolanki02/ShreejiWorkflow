@@ -51,7 +51,10 @@ import {
 	distributeStatutoryDocuments,
 	fetchStatutoryDocumentBlob,
 	fetchStatutorySourceBlob,
+	listBankStatementTransactions,
 	listStatutoryDocuments,
+	type BankStatementTransactionRow,
+	type BankTransactionStatus,
 	type StatutoryDocType,
 	type StatutoryLocationResult,
 	type StatutorySourceUpload,
@@ -832,17 +835,247 @@ function DocTypeSection({
 	);
 }
 
+function statusBadgeProps(status: BankTransactionStatus): { label: string; colorScheme: string } {
+	if (status === 'EXACT_MATCH') return { label: 'Exact Match', colorScheme: 'green' };
+	if (status === 'REVIEW_REQUIRED') return { label: 'Review Required', colorScheme: 'orange' };
+	if (status === 'NON_EMPLOYEE_TRANSACTION') return { label: 'Non-Employee', colorScheme: 'gray' };
+	return { label: 'Unmatched', colorScheme: 'red' };
+}
+
+function formatInrAmount(amount: number) {
+	if (!amount) return '—';
+	return `₹${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function BankTransactionsSection({
+	month,
+	reloadKey,
+	onCountChange,
+}: {
+	month: string;
+	reloadKey: number;
+	onCountChange?: (count: number) => void;
+}) {
+	const toast = useToast();
+	const [rows, setRows] = useState<BankStatementTransactionRow[]>([]);
+	const [summary, setSummary] = useState({
+		total: 0,
+		exactMatch: 0,
+		reviewRequired: 0,
+		unmatched: 0,
+		nonEmployee: 0,
+		totalAmount: 0,
+	});
+	const [statusFilter, setStatusFilter] = useState<'ALL' | BankTransactionStatus>('ALL');
+	const [search, setSearch] = useState('');
+	const [isLoading, setIsLoading] = useState(false);
+
+	useEffect(() => {
+		let alive = true;
+		async function load() {
+			setIsLoading(true);
+			try {
+				const res = await listBankStatementTransactions({ month });
+				if (!alive) return;
+				setRows(res.transactions);
+				setSummary(res.summary);
+				onCountChange?.(res.summary.total);
+			} catch (error) {
+				if (!alive) return;
+				setRows([]);
+				toast({ title: errorMessage(error, 'Unable to load extracted bank statement data.'), status: 'error', position: 'top' });
+			} finally {
+				if (alive) setIsLoading(false);
+			}
+		}
+		void load();
+		return () => { alive = false; };
+	}, [month, reloadKey, toast, onCountChange]);
+
+	const filteredRows = useMemo(() => {
+		const q = search.trim().toLowerCase();
+		return rows.filter((row) => {
+			if (statusFilter !== 'ALL' && row.status !== statusFilter) return false;
+			if (!q) return true;
+			return (
+				row.matchedEmployeeName.toLowerCase().includes(q)
+				|| row.beneficiaryName.toLowerCase().includes(q)
+				|| row.accountNumber.toLowerCase().includes(q)
+				|| row.ifsc.toLowerCase().includes(q)
+				|| row.locationName.toLowerCase().includes(q)
+				|| row.particulars.toLowerCase().includes(q)
+			);
+		});
+	}, [rows, statusFilter, search]);
+
+	const columns: DataTableColumn<BankStatementTransactionRow>[] = [
+		{
+			key: 'date',
+			header: 'Date',
+			render: (row) => (
+				<Box>
+					<Text fontSize="sm" fontWeight="600" color="slate.800">{row.transactionDate || '—'}</Text>
+					<Text fontSize="xs" color="slate.500">P.{row.pageNumber}</Text>
+				</Box>
+			),
+		},
+		{
+			key: 'employee',
+			header: 'Employee / Beneficiary',
+			render: (row) => (
+				<EntityCell
+					name={row.matchedEmployeeName || row.beneficiaryName || '—'}
+					subtitle={row.matchedEmployeeName && row.beneficiaryName && row.matchedEmployeeName.toLowerCase() !== row.beneficiaryName.toLowerCase()
+						? `PDF: ${row.beneficiaryName}`
+						: (row.sourceFileName || undefined)}
+					minW="170px"
+				/>
+			),
+		},
+		{
+			key: 'account',
+			header: 'Account / IFSC',
+			render: (row) => (
+				<Box fontFamily="mono" fontSize="xs">
+					<Text fontWeight="600" color="slate.800">
+						{row.accountNumber || (row.maskedAccountLast4 ? `XXXX${row.maskedAccountLast4}` : '—')}
+					</Text>
+					{row.ifsc ? <Text color="slate.500">{row.ifsc}</Text> : null}
+				</Box>
+			),
+		},
+		{
+			key: 'location',
+			header: 'Location',
+			render: (row) => (
+				<Text fontSize="sm" color={row.locationName ? 'slate.800' : 'slate.400'} fontWeight={row.locationName ? '600' : '400'}>
+					{row.locationName || '—'}
+				</Text>
+			),
+		},
+		{
+			key: 'amount',
+			header: 'Amount',
+			align: 'right',
+			render: (row) => (
+				<Text fontSize="sm" fontWeight="700" color="slate.900">{formatInrAmount(row.amount)}</Text>
+			),
+		},
+		{
+			key: 'status',
+			header: 'Status',
+			render: (row) => {
+				const badge = statusBadgeProps(row.status);
+				return (
+					<Badge colorScheme={badge.colorScheme} borderRadius="full" px={2.5} py={0.5} fontSize="11px">
+						{badge.label}
+					</Badge>
+				);
+			},
+		},
+		{
+			key: 'particulars',
+			header: 'Particulars',
+			render: (row) => (
+				<Text fontSize="xs" color="slate.600" maxW="280px" noOfLines={2} title={row.particulars}>
+					{row.particulars || '—'}
+				</Text>
+			),
+		},
+	];
+
+	const filterOptions: { key: 'ALL' | BankTransactionStatus; label: string; count: number }[] = [
+		{ key: 'ALL', label: 'All', count: summary.total },
+		{ key: 'EXACT_MATCH', label: 'Exact Match', count: summary.exactMatch },
+		{ key: 'REVIEW_REQUIRED', label: 'Review Required', count: summary.reviewRequired },
+		{ key: 'UNMATCHED', label: 'Unmatched', count: summary.unmatched },
+		{ key: 'NON_EMPLOYEE_TRANSACTION', label: 'Non-Employee', count: summary.nonEmployee },
+	];
+
+	return (
+		<ContentCard
+			noPadding
+			icon={<WalletIcon boxSize={4} />}
+			title="Extracted Bank Statement Data"
+			subtitle="All transaction rows extracted from uploaded bank statement PDFs and stored in the database."
+			actions={(
+				<HStack spacing={2}>
+					<Badge colorScheme="green" borderRadius="full" px={2.5} py={1}>
+						Confirmed: {summary.exactMatch}
+					</Badge>
+					<Badge colorScheme="gray" borderRadius="full" px={2.5} py={1}>
+						{monthLabel(month)}
+					</Badge>
+				</HStack>
+			)}
+			toolbar={(
+				<FilterBar variant="inset">
+					<FilterField label="Filter by status" flex={{ base: '1 1 100%', md: '1 1 auto' }}>
+						<HStack spacing={1} flexWrap="wrap">
+							{filterOptions.map((opt) => {
+								const active = statusFilter === opt.key;
+								return (
+									<Button
+										key={opt.key}
+										size="xs"
+										h="32px"
+										px={3}
+										borderRadius="8px"
+										variant="ghost"
+										bg={active ? 'brand.500' : 'white'}
+										color={active ? 'white' : 'slate.700'}
+										border="1px solid"
+										borderColor={active ? 'brand.500' : 'slate.200'}
+										_hover={{ bg: active ? 'brand.600' : 'slate.100' }}
+										onClick={() => setStatusFilter(opt.key)}
+									>
+										{opt.label} ({opt.count})
+									</Button>
+								);
+							})}
+						</HStack>
+					</FilterField>
+					<FilterField label="Search" flex={{ base: '1 1 100%', md: '0 0 240px' }}>
+						<FilterInput
+							placeholder="Name, account, IFSC, location…"
+							value={search}
+							onChange={(e) => setSearch(e.target.value)}
+						/>
+					</FilterField>
+				</FilterBar>
+			)}
+		>
+			{filteredRows.length === 0 && !isLoading ? (
+				<Box p={6}>
+					<EmptyState
+						title="No bank statement entries yet"
+						description="Upload a bank statement PDF in the Bank tab to extract and save transactions here."
+					/>
+				</Box>
+			) : (
+				<DataTable
+					columns={columns}
+					rows={filteredRows}
+					rowKey={(row) => row.id}
+					isLoading={isLoading}
+				/>
+			)}
+		</ContentCard>
+	);
+}
+
 function StatutoryDocumentsPage() {
 	const toast = useToast();
 	const [month, setMonth] = useState(readStoredMonth);
 	const [tabIndex, setTabIndex] = useState(0);
 	const [documents, setDocuments] = useState<StatutoryLocationResult[]>([]);
 	const [sources, setSources] = useState<StatutorySourceUpload[]>([]);
+	const [bankTxCount, setBankTxCount] = useState(0);
 	const [isLoading, setIsLoading] = useState(false);
 	const [reloadKey, setReloadKey] = useState(0);
 
-	const activeDocType = DOC_CONFIGS[tabIndex]?.key;
-	const activeConfig = DOC_CONFIGS[tabIndex];
+	const activeDocType = DOC_CONFIGS[tabIndex]?.key || 'bank_statement';
+	const activeConfig = DOC_CONFIGS[tabIndex] || DOC_CONFIGS[0];
 
 	useEffect(() => {
 		try {
@@ -983,6 +1216,14 @@ function StatutoryDocumentsPage() {
 								</SectionTab>
 							);
 						})}
+						<SectionTab
+							icon={<WalletIcon boxSize={4} />}
+							badge={bankTxCount > 0 ? (
+								<Badge borderRadius="full" px={2} colorScheme="brand" fontSize="10px">{bankTxCount}</Badge>
+							) : undefined}
+						>
+							Bank Data
+						</SectionTab>
 					</TabList>
 				</Box>
 
@@ -999,6 +1240,13 @@ function StatutoryDocumentsPage() {
 							/>
 						</TabPanel>
 					))}
+					<TabPanel px={0} pt={4}>
+						<BankTransactionsSection
+							month={month}
+							reloadKey={reloadKey}
+							onCountChange={setBankTxCount}
+						/>
+					</TabPanel>
 				</TabPanels>
 			</Tabs>
 		</Stack>

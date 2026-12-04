@@ -28,8 +28,13 @@ import {
 } from '../../../components/ui';
 import { EmptyDocumentError } from '../../../components/assistant/assistantDocuments';
 import { ApiError } from '../../../services/api';
-import { listStatutoryDocuments, type StatutoryDocType } from '../../../services/statutoryDocumentService';
-import type { PdfAction } from '../../../utils/pdfOutput';
+import {
+	fetchBankStatementCloneBlob,
+	listBankStatementTransactions,
+	listStatutoryDocuments,
+	type StatutoryDocType,
+} from '../../../services/statutoryDocumentService';
+import { downloadBlob, type PdfAction } from '../../../utils/pdfOutput';
 import { downloadLocationDocumentsPack, type PackDocumentKey } from '../utils/locationDocumentsPack';
 
 type LocationGetAllDocumentsPageProps = {
@@ -170,9 +175,11 @@ function LocationGetAllDocumentsPage({
 		esic: true,
 	});
 	const [isDownloading, setIsDownloading] = useState(false);
+	const [isDownloadingClone, setIsDownloadingClone] = useState(false);
 	const [busyAction, setBusyAction] = useState<'download' | 'print' | null>(null);
 	const [progress, setProgress] = useState('');
 	const [statutoryReady, setStatutoryReady] = useState<Partial<Record<StatutoryDocType, boolean>>>({});
+	const [bankCloneCount, setBankCloneCount] = useState(0);
 
 	const selectedDocs = useMemo(() => DOCUMENTS.filter((doc) => enabled[doc.key]), [enabled]);
 	const selectedMonths = useMemo(
@@ -187,8 +194,11 @@ function LocationGetAllDocumentsPage({
 			setStatutoryReady({});
 			return undefined;
 		}
-		void listStatutoryDocuments({ month: statutoryMonth, organizationId, locationId })
-			.then((result) => {
+		void Promise.all([
+			listStatutoryDocuments({ month: statutoryMonth, organizationId, locationId }),
+			listBankStatementTransactions({ month: statutoryMonth, locationId, status: 'EXACT_MATCH' }).catch(() => null),
+		])
+			.then(([result, bankTx]) => {
 				if (cancelled) return;
 				const ready: Partial<Record<StatutoryDocType, boolean>> = {
 					bank_statement: false,
@@ -198,10 +208,16 @@ function LocationGetAllDocumentsPage({
 				for (const row of result.documents) {
 					ready[row.docType] = true;
 				}
+				const cloneCount = bankTx?.summary.exactMatch || 0;
+				if (cloneCount > 0) ready.bank_statement = true;
 				setStatutoryReady(ready);
+				setBankCloneCount(cloneCount);
 			})
 			.catch(() => {
-				if (!cancelled) setStatutoryReady({});
+				if (!cancelled) {
+					setStatutoryReady({});
+					setBankCloneCount(0);
+				}
 			});
 		return () => {
 			cancelled = true;
@@ -218,6 +234,37 @@ function LocationGetAllDocumentsPage({
 
 	function toggleDoc(key: DocKey) {
 		setEnabled((current) => ({ ...current, [key]: !current[key] }));
+	}
+
+	async function downloadClonedBankStatement() {
+		const targetMonth = rangeMode === 'single' ? month : fromMonth;
+		if (!targetMonth || isDownloadingClone) return;
+		setIsDownloadingClone(true);
+		try {
+			const safeLoc = (locationName || 'location').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'location';
+			const fileName = `bank-statement-clone-${targetMonth}-${safeLoc}.pdf`;
+			const blob = await fetchBankStatementCloneBlob({
+				organizationId,
+				locationId,
+				month: targetMonth,
+				fileName,
+			});
+			downloadBlob(blob, fileName);
+			toast({
+				title: 'Cloned Bank Statement downloaded',
+				description: `${fileName} (${bankCloneCount} confirmed entries from DB)`,
+				status: 'success',
+				position: 'top',
+			});
+		} catch (error) {
+			toast({
+				title: errorMessage(error, 'Unable to generate cloned bank statement PDF.'),
+				status: 'error',
+				position: 'top',
+			});
+		} finally {
+			setIsDownloadingClone(false);
+		}
 	}
 
 	async function exportAll(action: Extract<PdfAction, 'download' | 'print'>) {
@@ -494,10 +541,29 @@ function LocationGetAllDocumentsPage({
 											{isStatutory && ready === false ? (
 												<Badge colorScheme="orange" variant="subtle">Upload on Statutory PDFs</Badge>
 											) : null}
+											{doc.key === 'bank_statement' && bankCloneCount > 0 ? (
+												<Badge colorScheme="brand" variant="subtle">{bankCloneCount} DB entries</Badge>
+											) : null}
 										</HStack>
 										<Text fontSize="sm" color="slate.500" mt={0.5} noOfLines={2}>
 											{doc.description}
 										</Text>
+										{doc.key === 'bank_statement' ? (
+											<Box mt={2}>
+												<Button
+													size="xs"
+													colorScheme="brand"
+													variant="outline"
+													leftIcon={<DownloadIcon />}
+													isLoading={isDownloadingClone}
+													loadingText="Generating…"
+													isDisabled={bankCloneCount === 0}
+													onClick={() => void downloadClonedBankStatement()}
+												>
+													Download Cloned Statement PDF
+												</Button>
+											</Box>
+										) : null}
 									</Box>
 									<Stack spacing={1} align="flex-end" flexShrink={0}>
 										<Text fontSize="11px" fontWeight="600" color={isOn ? 'green.600' : 'slate.400'}>

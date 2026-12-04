@@ -14,7 +14,11 @@ import {
 import { getInvoicePreview, logInvoiceActivity, saveInvoice } from '../../../services/invoiceService';
 import { getOrganization } from '../../../services/organizationService';
 import { loadDocumentSettings } from '../../../services/settingsService';
-import { fetchStatutoryDocumentBlob, type StatutoryDocType } from '../../../services/statutoryDocumentService';
+import {
+	fetchBankStatementCloneBlob,
+	fetchStatutoryDocumentBlob,
+	type StatutoryDocType,
+} from '../../../services/statutoryDocumentService';
 import { downloadBlob, printBlob, type PdfAction } from '../../../utils/pdfOutput';
 import { exportCoverLetterPdf } from './coverLetterExport';
 
@@ -146,6 +150,21 @@ function organizationPartyAddress(organization: { organizationName?: string; nam
 	return [name, address].filter(Boolean).join('\n');
 }
 
+async function bankStatementBlob(
+	organizationId: string,
+	locationId: string,
+	month: string,
+) {
+	// Prefer the freshly generated Cloned Bank Statement PDF built from saved DB entries.
+	try {
+		const cloneBlob = await fetchBankStatementCloneBlob({ organizationId, locationId, month });
+		if (cloneBlob instanceof Blob && cloneBlob.size > 0) return cloneBlob;
+	} catch {
+		// Fall back to legacy split bank statement PDF if DB entries aren't present for an older month.
+	}
+	return statutoryBlob(organizationId, locationId, month, 'bank_statement', 'bank statement');
+}
+
 async function statutoryBlob(
 	organizationId: string,
 	locationId: string,
@@ -224,7 +243,7 @@ const builders: Record<PackDocumentKey, PackBuilder> = {
 	bank_invoice: (organizationId, locationId, month) => bankBlob(organizationId, locationId, month),
 	invoice: (organizationId, locationId, month) => invoiceBlob(organizationId, locationId, month),
 	bank_statement: (organizationId, locationId, month) => (
-		statutoryBlob(organizationId, locationId, month, 'bank_statement', 'bank statement')
+		bankStatementBlob(organizationId, locationId, month)
 	),
 	epf_ecr: (organizationId, locationId, month) => (
 		statutoryBlob(organizationId, locationId, month, 'epf_ecr', 'EPF ECR')

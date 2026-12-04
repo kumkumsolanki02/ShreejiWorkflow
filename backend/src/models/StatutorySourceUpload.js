@@ -19,6 +19,7 @@ const statutorySourceUploadSchema = new mongoose.Schema(
     matchedEmployeeCount: { type: Number, default: 0 },
     matchedPages: { type: Number, default: 0 },
     sourceFileNames: { type: [String], default: [] },
+    statementHeader: { type: mongoose.Schema.Types.Mixed, default: null },
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   },
   { timestamps: true },

@@ -57,6 +57,51 @@ export type StatutoryDocumentsListResponse = {
 	sources: StatutorySourceUpload[];
 };
 
+export type BankTransactionStatus =
+	| 'EXACT_MATCH'
+	| 'REVIEW_REQUIRED'
+	| 'UNMATCHED'
+	| 'NON_EMPLOYEE_TRANSACTION';
+
+export type BankStatementTransactionRow = {
+	id: string;
+	month: string;
+	sourceFileName: string;
+	pageNumber: number;
+	rowIndex: number;
+	transactionDate: string;
+	particulars: string;
+	beneficiaryName: string;
+	accountNumber: string;
+	ifsc: string;
+	maskedAccountLast4: string;
+	amount: number;
+	status: BankTransactionStatus;
+	matchingLevel: number;
+	matchingMethod: string;
+	confidenceScore: number;
+	matchingReasons: string[];
+	reviewStatus: string;
+	matchedEmployeeId: string | null;
+	matchedEmployeeName: string;
+	organizationId: string | null;
+	locationId: string | null;
+	locationName: string;
+	createdAt?: string;
+};
+
+export type BankStatementTransactionsResponse = {
+	transactions: BankStatementTransactionRow[];
+	summary: {
+		total: number;
+		exactMatch: number;
+		reviewRequired: number;
+		unmatched: number;
+		nonEmployee: number;
+		totalAmount: number;
+	};
+};
+
 function contentTypeForFile(fileName = '', mimeType = '') {
 	const name = String(fileName || '').toLowerCase();
 	const ext = name.includes('.') ? name.split('.').pop() || '' : '';
@@ -139,4 +184,39 @@ export async function deleteStatutorySource(sourceId: string): Promise<{ id: str
 		`/statutory-documents/sources/${sourceId}`,
 	);
 	return data;
+}
+
+export async function listBankStatementTransactions(params: {
+	month?: string;
+	status?: string;
+	locationId?: string;
+	organizationId?: string;
+	search?: string;
+} = {}): Promise<BankStatementTransactionsResponse> {
+	const { data } = await api.get<BankStatementTransactionsResponse>('/statutory-documents/bank-transactions', { params });
+	return {
+		transactions: data.transactions || [],
+		summary: data.summary || {
+			total: 0,
+			exactMatch: 0,
+			reviewRequired: 0,
+			unmatched: 0,
+			nonEmployee: 0,
+			totalAmount: 0,
+		},
+	};
+}
+
+export async function fetchBankStatementCloneBlob(input: {
+	organizationId: string;
+	locationId: string;
+	month: string;
+	fileName?: string;
+}): Promise<Blob> {
+	const { data, headers } = await api.get<Blob>(
+		`/statutory-documents/${input.organizationId}/${input.locationId}/${input.month}/bank-statement-clone/file`,
+		{ responseType: 'blob' },
+	);
+	const headerType = typeof headers['content-type'] === 'string' ? headers['content-type'] : '';
+	return typedBlob(data, input.fileName || `bank-statement-clone-${input.month}.pdf`, headerType);
 }
