@@ -52,15 +52,16 @@ type DocumentPackPipelineModalProps = {
 function DoubleChevron({ active, completed }: { active: boolean; completed: boolean }) {
 	return (
 		<Flex
+			display={{ base: 'none', md: 'flex' }}
 			align="center"
 			justify="center"
-			px={1}
+			px={0.5}
 			flexShrink={0}
-			color={active ? 'cyan.500' : completed ? 'indigo.400' : 'blue.300'}
+			color={active ? 'cyan.500' : completed ? 'brand.500' : 'slate.300'}
 			animation={active ? `${arrowFlow} 0.9s ease-in-out infinite` : undefined}
 			transition="color 0.25s ease"
 		>
-			<svg width="20" height="16" viewBox="0 0 20 16" fill="none" aria-hidden="true">
+			<svg width="18" height="14" viewBox="0 0 20 16" fill="none" aria-hidden="true">
 				<path
 					d="M3 3L8 8L3 13"
 					stroke="currentColor"
@@ -97,19 +98,22 @@ function DocumentPackPipelineModal({
 	const percent = Math.min(100, Math.round((finishedCount / total) * 100));
 
 	return (
-		<Modal isOpen={isOpen} onClose={() => undefined} isCentered size="5xl" closeOnOverlayClick={false} closeOnEsc={false}>
-			<ModalOverlay bg="rgba(15, 23, 42, 0.38)" backdropFilter="blur(6px)" />
+		<Modal isOpen={isOpen} onClose={() => undefined} isCentered size="4xl" closeOnOverlayClick={false} closeOnEsc={false}>
+			<ModalOverlay bg="rgba(15, 23, 42, 0.42)" backdropFilter="blur(6px)" />
 			<ModalContent
-				mx={4}
+				mx={{ base: 3, sm: 4 }}
+				my={{ base: 4, sm: 6 }}
+				maxW="760px"
+				maxH="90vh"
+				overflowY="auto"
 				borderRadius="2xl"
 				bg="white"
 				boxShadow="0 25px 60px rgba(15, 23, 42, 0.18)"
 				border="1px solid"
 				borderColor="slate.100"
-				overflow="hidden"
 			>
-				<ModalBody px={{ base: 4, md: 8 }} py={{ base: 6, md: 8 }}>
-					<VStack spacing={6} align="stretch">
+				<ModalBody px={{ base: 4, sm: 6, md: 8 }} py={{ base: 5, md: 7 }}>
+					<VStack spacing={{ base: 5, md: 6 }} align="stretch">
 						<VStack spacing={1} textAlign="center">
 							<Text fontSize="xs" fontWeight="700" letterSpacing="0.12em" textTransform="uppercase" color="brand.600">
 								{action === 'print' ? 'Preparing Print Pack' : 'Building Combined PDF'}
@@ -119,30 +123,39 @@ function DocumentPackPipelineModal({
 							</Text>
 						</VStack>
 
-						{/* Horizontal glowing document conversion workflow */}
-						<Flex
-							align="center"
-							justify={{ base: 'flex-start', lg: 'center' }}
-							overflowX="auto"
-							py={5}
-							px={2}
-							gap={1}
-							sx={{ scrollbarWidth: 'none' }}
+						{/* Responsive glowing document conversion workflow (never clips on desktop or mobile) */}
+						<Box
+							display={{ base: 'grid', md: 'flex' }}
+							gridTemplateColumns={{ base: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))' }}
+							flexWrap={{ md: 'wrap' }}
+							justifyContent={{ md: 'center' }}
+							alignItems="center"
+							rowGap={{ base: 3, md: 5 }}
+							columnGap={{ base: 3, md: 1.5 }}
+							py={{ base: 2, md: 3 }}
+							px={{ base: 1, md: 2 }}
 						>
 							{items.map((item, idx) => {
 								const status = stepStatuses[item.key] || 'pending';
 								const isActive = status === 'processing' || activeKey === item.key;
 								const isDone = status === 'done';
 								const isSkipped = status === 'skipped';
+								const showArrow = idx < items.length - 1 && idx % 4 !== 3;
 
 								return (
-									<HStack key={item.key} spacing={1} flexShrink={0}>
-										<Box position="relative" p="6px">
+									<HStack
+										key={item.key}
+										spacing={{ base: 0, md: 1.5 }}
+										justify="center"
+										flexShrink={0}
+										w={{ base: '100%', md: 'auto' }}
+									>
+										<Box position="relative" p="6px" w={{ base: '100%', md: 'auto' }}>
 											{/* Rotating glowing cyan-indigo halo ring on active card */}
 											{isActive ? (
 												<Box
 													position="absolute"
-													inset="-3px"
+													inset="0px"
 													borderRadius="20px"
 													pointerEvents="none"
 													border="2px solid transparent"
@@ -157,9 +170,9 @@ function DocumentPackPipelineModal({
 												direction="column"
 												align="center"
 												justify="center"
-												w={{ base: '92px', md: '104px' }}
-												h={{ base: '96px', md: '106px' }}
-												px={2}
+												w={{ base: '100%', md: '116px' }}
+												h={{ base: '92px', md: '106px' }}
+												px={2.5}
 												borderRadius="16px"
 												bg={isActive ? 'linear-gradient(180deg, #ffffff 0%, #f0f9ff 100%)' : 'white'}
 												border="1.5px solid"
@@ -180,11 +193,24 @@ function DocumentPackPipelineModal({
 															: '0 6px 18px rgba(79, 70, 229, 0.08)'
 												}
 												animation={isActive ? `${pulseGlow} 1.5s ease-in-out infinite` : undefined}
-												transform={isActive ? 'scale(1.07)' : 'scale(1)'}
+												transform={isActive ? { base: 'scale(1.03)', md: 'scale(1.06)' } : 'scale(1)'}
 												opacity={status === 'pending' ? 0.8 : 1}
 												transition="all 0.25s ease"
 												position="relative"
 											>
+												{/* Step number badge (top-left) */}
+												<Text
+													position="absolute"
+													top="6px"
+													left="8px"
+													fontFamily="mono"
+													fontSize="9px"
+													fontWeight="700"
+													color={isActive ? 'brand.500' : 'slate.300'}
+												>
+													{String(idx + 1).padStart(2, '0')}
+												</Text>
+
 												{/* Done check badge */}
 												{isDone ? (
 													<Flex
@@ -206,12 +232,12 @@ function DocumentPackPipelineModal({
 
 												{/* Icon */}
 												<Flex
-													w="38px"
-													h="38px"
+													w={{ base: '34px', md: '38px' }}
+													h={{ base: '34px', md: '38px' }}
 													borderRadius="11px"
 													align="center"
 													justify="center"
-													mb={2}
+													mb={1.5}
 													bg={isActive ? 'brand.500' : isDone ? 'green.50' : 'brand.50'}
 													color={isActive ? 'white' : isDone ? 'green.600' : 'brand.600'}
 													transition="all 0.25s ease"
@@ -221,7 +247,7 @@ function DocumentPackPipelineModal({
 
 												{/* Title */}
 												<Text
-													fontSize="11px"
+													fontSize={{ base: '11px', md: '11.5px' }}
 													fontWeight="700"
 													color={isActive ? 'slate.900' : 'slate.700'}
 													textAlign="center"
@@ -233,13 +259,13 @@ function DocumentPackPipelineModal({
 											</Flex>
 										</Box>
 
-										{idx < items.length - 1 ? (
+										{showArrow ? (
 											<DoubleChevron active={isActive} completed={isDone} />
 										) : null}
 									</HStack>
 								);
 							})}
-						</Flex>
+						</Box>
 
 						{/* Smooth progress bar */}
 						<Box maxW="520px" mx="auto" w="100%">

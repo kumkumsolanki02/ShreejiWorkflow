@@ -441,60 +441,100 @@ function LocationGetAllDocumentsPage({
 					</Alert>
 				) : null}
 
-				{/* PDF / form style preview sheet */}
-				<Box
-					mx="auto"
-					maxW="720px"
-					bg="white"
-					border="1px solid"
-					borderColor="slate.300"
-					borderRadius="sm"
-					boxShadow="0 12px 40px rgba(15, 23, 42, 0.08)"
-					overflow="hidden"
-				>
-					<Box
-						px={{ base: 5, md: 8 }}
-						py={5}
-						borderBottom="2px solid"
-						borderColor="slate.800"
-						bg="linear-gradient(180deg, #f8fafc 0%, #ffffff 100%)"
+				{/* Cohesive full-width Document Pack workspace */}
+				<Stack spacing={4}>
+					{/* Summary banner matching dashboard hero style */}
+					<Flex
+						px={{ base: 4, md: 6 }}
+						py={4}
+						borderRadius="14px"
+						border="1px solid"
+						borderColor="brand.100"
+						bg="linear-gradient(135deg, #f8faff 0%, #eef2ff 100%)"
+						justify="space-between"
+						align={{ base: 'flex-start', md: 'center' }}
+						gap={4}
+						flexWrap="wrap"
 					>
-						<Flex justify="space-between" align="flex-start" gap={4} flexWrap="wrap">
-							<Box>
-								<Text fontSize="11px" fontWeight="700" letterSpacing="0.14em" textTransform="uppercase" color="slate.500">
+						<Box>
+							<HStack spacing={2} mb={0.5}>
+								<Text fontSize="11px" fontWeight="700" letterSpacing="0.1em" textTransform="uppercase" color="brand.600">
 									Document pack
 								</Text>
-								<Text mt={1} fontSize={{ base: 'xl', md: '2xl' }} fontWeight="800" color="slate.900" letterSpacing="-0.02em">
-									{locationName || 'Location'}
-								</Text>
-								<Text mt={1} fontSize="sm" color="slate.600">
-									Select documents below, then download in one click.
-								</Text>
-							</Box>
-							<Box
-								minW="140px"
-								px={3}
+								<Badge colorScheme="brand" variant="subtle" borderRadius="full" px={2} fontSize="10px">
+									{selectedDocs.length} / {DOCUMENTS.length} selected
+								</Badge>
+							</HStack>
+							<Text fontSize={{ base: 'lg', md: 'xl' }} fontWeight="800" color="slate.900" letterSpacing="-0.02em">
+								{locationName || 'Location'}
+							</Text>
+							<Text fontSize="xs" color="slate.600" mt={0.5}>
+								Toggle the documents you want to include, then download or print in one merged PDF.
+							</Text>
+						</Box>
+
+						<HStack spacing={2.5} flexWrap="wrap">
+							<Flex
+								align="center"
+								gap={2.5}
+								px={3.5}
 								py={2}
+								bg="white"
 								border="1px solid"
 								borderColor="slate.200"
-								borderRadius="md"
-								bg="white"
+								borderRadius="10px"
+								boxShadow="xs"
 							>
-								<HStack spacing={2} mb={1}>
-									<CalendarIcon color="brand.500" boxSize={3.5} />
-									<Text fontSize="10px" fontWeight="700" color="slate.500" textTransform="uppercase" letterSpacing="0.08em">
+								<CalendarIcon color="brand.500" boxSize={3.5} />
+								<Box>
+									<Text fontSize="10px" fontWeight="700" color="slate.400" textTransform="uppercase" letterSpacing="0.06em" lineHeight="1">
 										Period
 									</Text>
-								</HStack>
-								<Text fontSize="sm" fontWeight="700" color="slate.900">{periodText}</Text>
-								<Text fontSize="xs" color="slate.500" mt={0.5}>
-									{selectedMonths.length} month{selectedMonths.length === 1 ? '' : 's'} · {selectedDocs.length} doc{selectedDocs.length === 1 ? '' : 's'}
-								</Text>
-							</Box>
-						</Flex>
-					</Box>
+									<Text fontSize="sm" fontWeight="700" color="slate.800" mt={0.5}>
+										{periodText}
+									</Text>
+								</Box>
+							</Flex>
 
-					<Stack spacing={0} divider={<Box borderBottom="1px dashed" borderColor="slate.200" />}>
+							<Flex
+								align="center"
+								gap={3}
+								px={3.5}
+								py={2}
+								bg="white"
+								border="1px solid"
+								borderColor="slate.200"
+								borderRadius="10px"
+								boxShadow="xs"
+							>
+								<Box>
+									<Text fontSize="10px" fontWeight="700" color="slate.400" textTransform="uppercase" letterSpacing="0.06em" lineHeight="1">
+										In one PDF
+									</Text>
+									<Text fontSize="sm" fontWeight="800" color="brand.600" mt={0.5}>
+										{selectedDocs.length * selectedMonths.length || 0} docs
+									</Text>
+								</Box>
+								<Button
+									size="xs"
+									variant="ghost"
+									colorScheme="brand"
+									borderRadius="8px"
+									onClick={() => {
+										const allOn = selectedDocs.length === DOCUMENTS.length;
+										const next = {} as Record<DocKey, boolean>;
+										for (const d of DOCUMENTS) next[d.key] = !allOn;
+										setEnabled(next);
+									}}
+								>
+									{selectedDocs.length === DOCUMENTS.length ? 'Clear all' : 'Select all'}
+								</Button>
+							</Flex>
+						</HStack>
+					</Flex>
+
+					{/* Modern 2-column selectable document cards */}
+					<SimpleGrid columns={{ base: 1, md: 2 }} spacing={3.5}>
 						{DOCUMENTS.map((doc, index) => {
 							const isOn = enabled[doc.key];
 							const isStatutory = doc.key === 'bank_statement' || doc.key === 'epf_ecr' || doc.key === 'esic';
@@ -502,154 +542,246 @@ function LocationGetAllDocumentsPage({
 							return (
 								<Flex
 									key={doc.key}
-									px={{ base: 5, md: 8 }}
-									py={4}
-									gap={4}
-									align="center"
+									direction="column"
+									position="relative"
+									overflow="hidden"
+									p={4}
+									pl={5}
+									borderRadius="14px"
 									bg={isOn ? 'white' : 'slate.50'}
-									opacity={isOn ? 1 : 0.72}
-									transition="background 0.15s, opacity 0.15s"
+									border="1px solid"
+									borderColor={isOn ? 'slate.200' : 'slate.200'}
+									boxShadow={isOn ? '0 2px 10px rgba(15, 23, 42, 0.04)' : 'none'}
+									opacity={isOn ? 1 : 0.68}
+									transition="all 0.18s ease"
+									_before={{
+										content: '""',
+										position: 'absolute',
+										left: 0,
+										top: 0,
+										bottom: 0,
+										w: '3.5px',
+										bg: isOn ? 'brand.500' : 'slate.200',
+										transition: 'background 0.18s ease',
+									}}
+									_hover={{
+										borderColor: isOn ? 'brand.300' : 'slate.300',
+										boxShadow: '0 8px 22px rgba(79, 70, 229, 0.09)',
+										transform: 'translateY(-1px)',
+									}}
 								>
-									<Text
-										w="28px"
-										flexShrink={0}
-										fontFamily="mono"
-										fontSize="sm"
-										fontWeight="700"
-										color="slate.400"
-									>
-										{String(index + 1).padStart(2, '0')}
-									</Text>
-									<Flex
-										w="44px"
-										h="44px"
-										flexShrink={0}
-										borderRadius="md"
-										align="center"
-										justify="center"
-										bg={isOn ? 'brand.50' : 'slate.100'}
-										color={isOn ? 'brand.600' : 'slate.400'}
-										border="1px solid"
-										borderColor={isOn ? 'brand.100' : 'slate.200'}
-									>
-										{doc.icon}
-									</Flex>
-									<Box flex="1" minW={0}>
-										<HStack spacing={2} flexWrap="wrap">
-											<Text fontWeight="700" color="slate.900">{doc.title}</Text>
-											<Text
-												as="span"
-												px={2}
-												py={0.5}
-												borderRadius="sm"
-												bg="slate.100"
-												color="slate.600"
-												fontSize="11px"
-												fontWeight="700"
-												letterSpacing="0.04em"
-												textTransform="uppercase"
+									{/* Card Header: Icon + Title + Step # + Switch */}
+									<Flex align="center" justify="space-between" gap={3}>
+										<HStack spacing={3} minW={0}>
+											<Flex
+												w="38px"
+												h="38px"
+												borderRadius="10px"
+												align="center"
+												justify="center"
+												flexShrink={0}
+												bg={isOn ? 'linear-gradient(135deg, #EEF2FF 0%, #E0E7FF 100%)' : 'slate.100'}
+												color={isOn ? 'brand.600' : 'slate.400'}
+												border="1px solid"
+												borderColor={isOn ? 'brand.100' : 'slate.200'}
 											>
-												{doc.formLabel}
-											</Text>
-											{isStatutory && ready === true ? (
-												<Badge colorScheme="green" variant="subtle">Ready</Badge>
-											) : null}
-											{isStatutory && ready === false ? (
-												<Badge colorScheme="orange" variant="subtle">Upload on Statutory PDFs</Badge>
-											) : null}
-											{doc.key === 'bank_statement' && bankCloneCount > 0 ? (
-												<Badge colorScheme="brand" variant="subtle">{bankCloneCount} DB entries</Badge>
-											) : null}
-										</HStack>
-										<Text fontSize="sm" color="slate.500" mt={0.5} noOfLines={2}>
-											{doc.description}
-										</Text>
-										{doc.key === 'bank_statement' ? (
-											<Box mt={2}>
-												<Button
-													size="xs"
-													colorScheme="brand"
-													variant="outline"
-													leftIcon={<DownloadIcon />}
-													isLoading={isDownloadingClone}
-													loadingText="Generating…"
-													isDisabled={bankCloneCount === 0}
-													onClick={() => void downloadClonedBankStatement()}
-												>
-													Download Cloned Statement PDF
-												</Button>
+												{doc.icon}
+											</Flex>
+											<Box minW={0}>
+												<HStack spacing={2} align="center">
+													<Text fontWeight="700" fontSize="14.5px" color="slate.900" letterSpacing="-0.01em" noOfLines={1}>
+														{doc.title}
+													</Text>
+													<Text
+														as="span"
+														fontFamily="mono"
+														fontSize="10px"
+														fontWeight="700"
+														px={1.5}
+														py={0.5}
+														borderRadius="md"
+														bg={isOn ? 'brand.50' : 'slate.100'}
+														color={isOn ? 'brand.600' : 'slate.400'}
+													>
+														#{String(index + 1).padStart(2, '0')}
+													</Text>
+												</HStack>
 											</Box>
-										) : null}
-									</Box>
-									<Stack spacing={1} align="flex-end" flexShrink={0}>
-										<Text fontSize="11px" fontWeight="600" color={isOn ? 'green.600' : 'slate.400'}>
-											{isOn ? 'Included' : 'Off'}
-										</Text>
+										</HStack>
+
 										<Switch
 											aria-label={`Include ${doc.title}`}
 											colorScheme="brand"
+											size="md"
 											isChecked={isOn}
 											onChange={() => toggleDoc(doc.key)}
+											flexShrink={0}
 										/>
-									</Stack>
+									</Flex>
+
+									{/* Description */}
+									<Text fontSize="12.5px" color="slate.500" mt={2.5} mb={3.5} lineHeight="1.5" noOfLines={2}>
+										{doc.description}
+									</Text>
+
+									{/* Aligned Bottom Metadata Strip */}
+									<Flex
+										mt="auto"
+										pt={2.5}
+										borderTop="1px solid"
+										borderColor="slate.100"
+										align="center"
+										justify="space-between"
+										gap={2}
+										flexWrap="wrap"
+									>
+										<HStack spacing={1.5} flexWrap="wrap">
+											<Badge
+												px={2}
+												py={0.5}
+												borderRadius="md"
+												bg="slate.100"
+												color="slate.600"
+												fontSize="10px"
+												fontWeight="700"
+												letterSpacing="0.02em"
+											>
+												{doc.formLabel}
+											</Badge>
+
+											{isStatutory && ready === true ? (
+												<HStack
+													spacing={1}
+													px={2}
+													py={0.5}
+													borderRadius="full"
+													bg="green.50"
+													border="1px solid"
+													borderColor="green.100"
+												>
+													<Box w="6px" h="6px" borderRadius="full" bg="green.500" />
+													<Text fontSize="10px" fontWeight="700" color="green.700" textTransform="uppercase">
+														Ready
+													</Text>
+												</HStack>
+											) : null}
+
+											{isStatutory && ready === false ? (
+												<HStack
+													spacing={1}
+													px={2}
+													py={0.5}
+													borderRadius="full"
+													bg="orange.50"
+													border="1px solid"
+													borderColor="orange.100"
+												>
+													<Box w="6px" h="6px" borderRadius="full" bg="orange.400" />
+													<Text fontSize="10px" fontWeight="700" color="orange.700" textTransform="uppercase">
+														Upload PDF
+													</Text>
+												</HStack>
+											) : null}
+
+											{doc.key === 'bank_statement' && bankCloneCount > 0 ? (
+												<Badge
+													colorScheme="brand"
+													variant="subtle"
+													borderRadius="full"
+													px={2}
+													py={0.5}
+													fontSize="10px"
+													fontWeight="700"
+												>
+													{bankCloneCount} DB entries
+												</Badge>
+											) : null}
+										</HStack>
+
+										{doc.key === 'bank_statement' ? (
+											<Button
+												size="xs"
+												h="26px"
+												px={2.5}
+												colorScheme="brand"
+												variant="outline"
+												bg="brand.50"
+												borderColor="brand.200"
+												_hover={{ bg: 'brand.100', borderColor: 'brand.300' }}
+												borderRadius="7px"
+												fontWeight="600"
+												leftIcon={<DownloadIcon />}
+												isLoading={isDownloadingClone}
+												loadingText="Generating…"
+												isDisabled={bankCloneCount === 0}
+												onClick={() => void downloadClonedBankStatement()}
+											>
+												Cloned PDF
+											</Button>
+										) : (
+											<Text
+												fontSize="11px"
+												fontWeight="600"
+												color={isOn ? 'brand.600' : 'slate.400'}
+											>
+												{isOn ? 'Included' : 'Skipped'}
+											</Text>
+										)}
+									</Flex>
 								</Flex>
 							);
 						})}
-					</Stack>
+					</SimpleGrid>
 
-					<Box px={{ base: 5, md: 8 }} py={4} bg="slate.50" borderTop="1px solid" borderColor="slate.200">
-						<SimpleGrid columns={{ base: 1, sm: 3 }} spacing={3} mb={4}>
-							<Box>
-								<Text fontSize="10px" fontWeight="700" color="slate.500" textTransform="uppercase" letterSpacing="0.08em">Included</Text>
-								<Text fontWeight="700" color="slate.900">{selectedDocs.length} / {DOCUMENTS.length}</Text>
-							</Box>
-							<Box>
-								<Text fontSize="10px" fontWeight="700" color="slate.500" textTransform="uppercase" letterSpacing="0.08em">Months</Text>
-								<Text fontWeight="700" color="slate.900">{selectedMonths.length || '—'}</Text>
-							</Box>
-							<Box>
-								<Text fontSize="10px" fontWeight="700" color="slate.500" textTransform="uppercase" letterSpacing="0.08em">In one PDF</Text>
-								<Text fontWeight="700" color="slate.900">{selectedDocs.length * selectedMonths.length || '—'}</Text>
-							</Box>
-						</SimpleGrid>
+					{selectedDocs.length === 0 ? (
+						<Alert status="info" borderRadius="12px" fontSize="sm">
+							<AlertIcon />
+							Turn on at least one document to download or print.
+						</Alert>
+					) : null}
 
-						{selectedDocs.length === 0 ? (
-							<Alert status="info" borderRadius="md" mb={3} fontSize="sm">
-								<AlertIcon />
-								Turn on at least one document to download.
-							</Alert>
-						) : null}
-
-						<Flex gap={3} align="center" justify="space-between" flexWrap="wrap">
-							<Text fontSize="xs" color="slate.500">
-								Empty months are skipped automatically.
-							</Text>
-							<HStack spacing={2}>
-								<ActionButton
-									tone="neutral"
-									bg="white"
-									color="slate.700"
-									leftIcon={<PrintIcon boxSize={4} />}
-									isDisabled={!canExport}
-									isLoading={busyAction === 'print'}
-									loadingText={progress || 'Preparing…'}
-									onClick={() => void exportAll('print')}
-								>
-									Print selected
-								</ActionButton>
-								<ActionButton
-									leftIcon={busyAction === 'download' ? undefined : <CheckIcon />}
-									isDisabled={!canExport}
-									isLoading={busyAction === 'download'}
-									loadingText={progress || 'Preparing…'}
-									onClick={() => void exportAll('download')}
-								>
-									Download selected
-								</ActionButton>
-							</HStack>
-						</Flex>
-					</Box>
-				</Box>
+					{/* Clean footer action bar */}
+					<Flex
+						px={{ base: 4, md: 5 }}
+						py={3.5}
+						borderRadius="14px"
+						bg="slate.50"
+						border="1px solid"
+						borderColor="slate.200"
+						gap={3}
+						align="center"
+						justify="space-between"
+						flexWrap="wrap"
+					>
+						<Text fontSize="xs" color="slate.600">
+							<strong>{selectedDocs.length}</strong> of {DOCUMENTS.length} documents selected ·{' '}
+							<strong>{selectedMonths.length}</strong> month{selectedMonths.length === 1 ? '' : 's'} · Empty months are skipped automatically.
+						</Text>
+						<HStack spacing={2}>
+							<ActionButton
+								tone="neutral"
+								bg="white"
+								color="slate.700"
+								leftIcon={<PrintIcon boxSize={4} />}
+								isDisabled={!canExport}
+								isLoading={busyAction === 'print'}
+								loadingText={progress || 'Preparing…'}
+								onClick={() => void exportAll('print')}
+							>
+								Print selected
+							</ActionButton>
+							<ActionButton
+								leftIcon={busyAction === 'download' ? undefined : <CheckIcon />}
+								isDisabled={!canExport}
+								isLoading={busyAction === 'download'}
+								loadingText={progress || 'Preparing…'}
+								onClick={() => void exportAll('download')}
+							>
+								Download selected
+							</ActionButton>
+						</HStack>
+					</Flex>
+				</Stack>
 			</ContentCard>
 
 			<DocumentPackPipelineModal
