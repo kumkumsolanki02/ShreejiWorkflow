@@ -710,63 +710,65 @@ function DocTypeSection({
 					</Box>
 				</SimpleGrid>
 
-				<Box>
-					<Flex
-						px={{ base: 4, md: 5 }}
-						py={3}
-						align="center"
-						justify="space-between"
-						gap={2}
-						bg="slate.50"
-						borderBottom="1px solid"
-						borderColor="slate.100"
-					>
-						<HStack spacing={3}>
-							<Flex
-								w="36px"
-								h="36px"
-								borderRadius="md"
-								bg="white"
-								border="1px solid"
-								borderColor="slate.200"
-								color="brand.600"
-								align="center"
-								justify="center"
-							>
-								<FolderIcon boxSize={4} />
-							</Flex>
-							<Box>
-								<Text fontSize="sm" fontWeight="700" color="slate.900">Location splits</Text>
-								<Text fontSize="xs" color="slate.500">Matched pages for Get all documents</Text>
-							</Box>
-						</HStack>
-						<Badge colorScheme={attachedRows.length ? 'blue' : 'gray'} borderRadius="full" px={2.5} py={1}>
-							{`${attachedRows.length} location${attachedRows.length === 1 ? '' : 's'}`}
-						</Badge>
-					</Flex>
+				{config.key !== 'bank_statement' ? (
+					<Box>
+						<Flex
+							px={{ base: 4, md: 5 }}
+							py={3}
+							align="center"
+							justify="space-between"
+							gap={2}
+							bg="slate.50"
+							borderBottom="1px solid"
+							borderColor="slate.100"
+						>
+							<HStack spacing={3}>
+								<Flex
+									w="36px"
+									h="36px"
+									borderRadius="md"
+									bg="white"
+									border="1px solid"
+									borderColor="slate.200"
+									color="brand.600"
+									align="center"
+									justify="center"
+								>
+									<FolderIcon boxSize={4} />
+								</Flex>
+								<Box>
+									<Text fontSize="sm" fontWeight="700" color="slate.900">Location splits</Text>
+									<Text fontSize="xs" color="slate.500">Matched pages for Get all documents</Text>
+								</Box>
+							</HStack>
+							<Badge colorScheme={attachedRows.length ? 'blue' : 'gray'} borderRadius="full" px={2.5} py={1}>
+								{`${attachedRows.length} location${attachedRows.length === 1 ? '' : 's'}`}
+							</Badge>
+						</Flex>
 
-					{attachedRows.length ? (
-						<>
-							<DataTable
-								columns={locationColumns}
-								rows={attachedRows}
-								rowKey={(row) => row.id || `${row.locationId}-${row.docType}`}
+						{attachedRows.length ? (
+							<>
+								<DataTable
+									columns={locationColumns}
+									rows={attachedRows}
+									rowKey={(row) => row.id || `${row.locationId}-${row.docType}`}
+								/>
+								<Text px={{ base: 4, md: 5 }} py={3} fontSize="sm" color="slate.600" borderTop="1px solid" borderColor="slate.100">
+									{attachedPages} page{attachedPages === 1 ? '' : 's'} attached across {attachedRows.length} location{attachedRows.length === 1 ? '' : 's'}
+								</Text>
+							</>
+						) : (
+							<EmptyState
+								py={8}
+								icon={<FolderIcon boxSize={5} />}
+								title="No location pages yet"
+								description={sources.length
+									? 'Files are saved. Pages appear when employee UAN / ESIC / account numbers match.'
+									: 'Upload a matching PDF to create location splits.'}
 							/>
-							<Text px={{ base: 4, md: 5 }} py={3} fontSize="sm" color="slate.600" borderTop="1px solid" borderColor="slate.100">
-								{attachedPages} page{attachedPages === 1 ? '' : 's'} attached across {attachedRows.length} location{attachedRows.length === 1 ? '' : 's'}
-							</Text>
-						</>
-					) : (
-						<EmptyState
-							py={8}
-							icon={<FolderIcon boxSize={5} />}
-							title="No location pages yet"
-							description={sources.length
-								? 'Files are saved. Pages appear when employee UAN / ESIC / account numbers match.'
-								: 'Upload a matching PDF to create location splits.'}
-						/>
-					)}
-				</Box>
+						)}
+					</Box>
+				) : null}
 			</ContentCard>
 
 			<ConfirmDialog

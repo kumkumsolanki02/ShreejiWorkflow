@@ -9,6 +9,7 @@ const {
   normalizeAccountNumber,
   normalizeIFSC,
   normalizeName,
+  parseBankTransactionText,
   buildBankEmployeeIndex,
   matchBankTransaction,
   matchBankStatementPage,
@@ -735,4 +736,118 @@ test('20. Cloned Bank Statement PDF builds cleanly with original bank header and
   assert.ok(extracted[0].text.includes('21,275.00'));
   assert.ok(extracted[0].text.includes('31,83,234.70 Cr.'));
   assert.ok(extracted[0].text.includes('Page No 1'));
+});
+
+test('22. Extracts all PNB multi-line, hyphenated, masked, and prefix patterns cleanly', () => {
+  const cases = [
+    {
+      raw: 'NEFT_OUT:PUNBL26280523104/MANGI LAL GADRI/BARB0BHINDE/4490810002328',
+      beneficiary: 'MANGI LAL GADRI',
+      ifsc: 'BARB0BHINDE',
+      acc: '4490810002328',
+      ref: 'PUNBL26280523104',
+    },
+    {
+      raw: 'NEFT_OUT:PUNBQ26286298853/YOVRAJ\nRAMCHANDRA\n/BKID0009610/9610101100057',
+      beneficiary: 'YOVRAJ RAMCHANDRA',
+      ifsc: 'BKID0009610',
+      acc: '9610101100057',
+      ref: 'PUNBQ26286298853',
+    },
+    {
+      raw: 'NEFT_OUT:PUNBL26279044221/DINESH\nTAMBTKER /HDFC0001769/5010002997203',
+      beneficiary: 'DINESH TAMBTKER',
+      ifsc: 'HDFC0001769',
+      acc: '5010002997203',
+      ref: 'PUNBL26279044221',
+    },
+    {
+      raw: 'NEFT_OUT:PUNBQ26286298838/AKASH\nGURUNATH /BARB0VJPADG/7203010000863',
+      beneficiary: 'AKASH GURUNATH',
+      ifsc: 'BARB0VJPADG',
+      acc: '7203010000863',
+      ref: 'PUNBQ26286298838',
+    },
+    {
+      raw: 'NEFT_OUT:PUNBQ26286298710/DHAN BAHADUR\n/HDFC0002100/5010045887434',
+      beneficiary: 'DHAN BAHADUR',
+      ifsc: 'HDFC0002100',
+      acc: '5010045887434',
+      ref: 'PUNBQ26286298710',
+    },
+    {
+      raw: 'NEFT_OUT:PUNBQ26286298847/AVINASH\nSUBHASH /SBIN0016326/34014097867',
+      beneficiary: 'AVINASH SUBHASH',
+      ifsc: 'SBIN0016326',
+      acc: '34014097867',
+      ref: 'PUNBQ26286298847',
+    },
+    {
+      raw: 'NEFT_OUT:PUNBS26280523104/MUNU MUNA-II/SBIN0001234/123456789012',
+      beneficiary: 'MUNU MUNA-II',
+      ifsc: 'SBIN0001234',
+      acc: '123456789012',
+      ref: 'PUNBS26280523104',
+    },
+    {
+      raw: 'NEFT_OUT:PUNBO26280523104/RAVI KUMAR/SBIN0001234/123456789012',
+      beneficiary: 'RAVI KUMAR',
+      ifsc: 'SBIN0001234',
+      acc: '123456789012',
+      ref: 'PUNBO26280523104',
+    },
+    {
+      raw: 'NEFT_OUT:PUNBK26280523104/SURESH/SBIN0001234/123456789012',
+      beneficiary: 'SURESH',
+      ifsc: 'SBIN0001234',
+      acc: '123456789012',
+      ref: 'PUNBK26280523104',
+    },
+  ];
+
+  for (const c of cases) {
+    const parsed = parseBankTransactionText(c.raw);
+    assert.equal(parsed.beneficiary, c.beneficiary);
+    assert.equal(parsed.ifsc, c.ifsc);
+    assert.equal(parsed.accountNumber, c.acc);
+    assert.equal(parsed.transactionReference, c.ref);
+    assert.equal(parsed.transactionType, 'NEFT_OUT');
+    assert.ok(parsed.extractionConfidence >= 0.8);
+  }
+});
+
+test('23. Extracts masked account last4 and complete beneficiary name from To:XXXX####:NAME', () => {
+  const maskedCases = [
+    ['To:XXXX0827:JITENDRAPAL SINGH', '0827', 'JITENDRAPAL SINGH'],
+    ['To:XXXX5236:DEVENDER KUMAR', '5236', 'DEVENDER KUMAR'],
+    ['To:XXXX3962:PURNA BAHADUR SANYASI', '3962', 'PURNA BAHADUR SANYASI'],
+    ['To:XXXX9677:ABDUL KAYUM', '9677', 'ABDUL KAYUM'],
+  ];
+
+  for (const [raw, last4, expectedName] of maskedCases) {
+    const parsed = parseBankTransactionText(raw);
+    assert.equal(parsed.maskedAccountLast4, last4);
+    assert.equal(parsed.beneficiary, expectedName);
+    assert.equal(parsed.accountNumber, '');
+    assert.equal(parsed.transactionType, 'MASKED_TRANSFER');
+  }
+});
+
+test('24. Excludes non-employee company credits, returns, sweeps, NRTGS, and statutory entities', () => {
+  const nonEmployeeRows = [
+    'NEFT_IN:PUNBL26280523104/POWER GRID CORPORATION/SBIN0001234/123456789012',
+    'BY TRANSFER NHPC LIMITED PAYMENT',
+    'EPF CONTRIBUTION CHALLAN PAYMENT',
+    'NEFT_IN:PUNBQ12345678/SHREEJI CARETAKER COM/PUNB0409100/409100123456',
+    'NRTGS:PUNBR26280523104/COMPANY TRANSFER',
+    'SWEEP TRANSFER TO FD ACCOUNT',
+    'REPAYMENT CREDIT REF 998877',
+    'RETURN NEFT_OUT:PUNBL26280523104/INVALID ACCOUNT',
+  ];
+
+  const index = buildBankEmployeeIndex([]);
+  for (const raw of nonEmployeeRows) {
+    const res = matchBankTransaction({ rawText: raw }, index);
+    assert.equal(res.status, MATCH_STATUS.NON_EMPLOYEE_TRANSACTION, `Expected NON_EMPLOYEE_TRANSACTION for: ${raw}`);
+  }
 });

@@ -82,7 +82,7 @@ function statutoryResourceType(fileName = '', mimeType = '') {
 	return 'raw';
 }
 
-function uploadStatutoryFile(buffer, { publicId, fileName, mimeType } = {}) {
+function uploadStatutoryFileOnce(buffer, { publicId, fileName, mimeType } = {}) {
 	configure();
 	const resourceType = statutoryResourceType(fileName, mimeType);
 	const ext = extensionOf(fileName);
@@ -120,6 +120,30 @@ function uploadStatutoryFile(buffer, { publicId, fileName, mimeType } = {}) {
 	});
 }
 
+async function uploadStatutoryFile(buffer, options = {}) {
+	let lastError;
+	for (let attempt = 1; attempt <= 3; attempt += 1) {
+		try {
+			return await uploadStatutoryFileOnce(buffer, options);
+		} catch (error) {
+			lastError = error;
+			if (attempt < 3) {
+				await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+			}
+		}
+	}
+	throw lastError;
+}
+
+function getSignedStatutoryDownloadUrl(publicId, resourceType = 'raw') {
+	if (!publicId || !isCloudinaryConfigured()) return '';
+	configure();
+	return cloudinary.utils.private_download_url(String(publicId), '', {
+		resource_type: resourceType || 'raw',
+		type: 'upload',
+	});
+}
+
 function uploadStatutoryPdf(buffer, options = {}) {
 	return uploadStatutoryFile(buffer, { ...options, fileName: options.fileName || 'document.pdf', mimeType: 'application/pdf' });
 }
@@ -149,6 +173,7 @@ module.exports = {
 	STATUTORY_FOLDER,
 	deleteSignatureImage,
 	deleteStatutoryPdf,
+	getSignedStatutoryDownloadUrl,
 	isCloudinaryConfigured,
 	isSignatureUrl,
 	statutoryResourceType,

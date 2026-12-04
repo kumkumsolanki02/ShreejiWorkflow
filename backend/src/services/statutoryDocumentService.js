@@ -9,6 +9,7 @@ const StatutorySourceUpload = require('../models/StatutorySourceUpload');
 const BankStatementTransaction = require('../models/BankStatementTransaction');
 const {
   deleteStatutoryPdf,
+  getSignedStatutoryDownloadUrl,
   isCloudinaryConfigured,
   STATUTORY_FOLDER,
   uploadStatutoryFile,
@@ -33,27 +34,16 @@ const MIN_PAGE_TEXT_CHARS = 20;
 const A4_LANDSCAPE = { width: 841.89, height: 595.28 };
 const BANK_PRINT_MARGIN = 14;
 
-/** Exact 90° CW pixel remap — no interpolation blur (unlike canvas rotate + smoothing). */
+/** Fast native 90° CW canvas rotation with smoothing disabled for sharp text. */
 function rotateCanvas90CwPixelPerfect(sourceCanvas) {
   const width = sourceCanvas.width;
   const height = sourceCanvas.height;
-  const src = sourceCanvas.getContext('2d').getImageData(0, 0, width, height).data;
   const rotated = createCanvas(height, width);
-  const destImage = rotated.getContext('2d').createImageData(height, width);
-  const dest = destImage.data;
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const srcIndex = (y * width + x) * 4;
-      const dx = height - 1 - y;
-      const dy = x;
-      const destIndex = (dy * height + dx) * 4;
-      dest[destIndex] = src[srcIndex];
-      dest[destIndex + 1] = src[srcIndex + 1];
-      dest[destIndex + 2] = src[srcIndex + 2];
-      dest[destIndex + 3] = src[srcIndex + 3];
-    }
-  }
-  rotated.getContext('2d').putImageData(destImage, 0, 0);
+  const ctx = rotated.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.translate(height, 0);
+  ctx.rotate(Math.PI / 2);
+  ctx.drawImage(sourceCanvas, 0, 0);
   return rotated;
 }
 
@@ -70,8 +60,8 @@ async function addBankImagePageForPrint(output, rendered) {
   }
 
   const rotated = rotateCanvas90CwPixelPerfect(sourceCanvas);
-  const rotatedBytes = rotated.toBuffer('image/png');
-  const image = await output.embedPng(rotatedBytes);
+  const rotatedBytes = rotated.toBuffer('image/jpeg', 0.82);
+  const image = await output.embedJpg(rotatedBytes);
   const page = output.addPage([A4_LANDSCAPE.width, A4_LANDSCAPE.height]);
   const maxW = A4_LANDSCAPE.width - BANK_PRINT_MARGIN * 2;
   const maxH = A4_LANDSCAPE.height - BANK_PRINT_MARGIN * 2;
@@ -1274,8 +1264,8 @@ async function addOriginalPageWithHighlights(output, {
       }
       const rendered = await renderPdfPageImage(sourceBuffer, pageIndex, {
         password,
-        // High DPI + bright yellow with multiply blend; lossless PNG embed.
-        scale: 3,
+        // 144 DPI + bright yellow with multiply blend; compact JPEG 0.82 embed keeps PDFs well under 10 MB.
+        scale: 2,
         returnCanvas: true,
         highlightFill: 'rgba(255, 238, 88, 0.95)',
         highlights,
@@ -1370,16 +1360,31 @@ function fetchUrlBuffer(url) {
   });
 }
 
+const MAX_CLOUDINARY_RAW_BYTES = 9.5 * 1024 * 1024;
+
 async function storeStatutoryBuffer(buffer, { publicId, fileName, mimeType }) {
-  if (!isCloudinaryConfigured()) {
-    throw httpError(503, 'Cloudinary is not configured. Add the Cloudinary keys to the backend .env file.');
+  if (isCloudinaryConfigured() && buffer.length <= MAX_CLOUDINARY_RAW_BYTES) {
+    try {
+      const uploaded = await uploadStatutoryFile(buffer, { publicId, fileName, mimeType });
+      return {
+        cloudinaryPublicId: uploaded.publicId || '',
+        cloudinaryUrl: uploaded.url || '',
+        size: uploaded.bytes || buffer.length,
+        resourceType: uploaded.resourceType || 'raw',
+        file: buffer,
+      };
+    } catch (error) {
+      console.warn(
+        `Cloudinary upload skipped for ${fileName || publicId} (${buffer.length} bytes), storing in MongoDB fallback:`,
+        error.message || error,
+      );
+    }
   }
-  const uploaded = await uploadStatutoryFile(buffer, { publicId, fileName, mimeType });
   return {
-    cloudinaryPublicId: uploaded.publicId || '',
-    cloudinaryUrl: uploaded.url || '',
-    size: uploaded.bytes || buffer.length,
-    resourceType: uploaded.resourceType || 'raw',
+    cloudinaryPublicId: '',
+    cloudinaryUrl: '',
+    size: buffer.length,
+    resourceType: 'raw',
     file: buffer,
   };
 }
@@ -1587,6 +1592,10 @@ async function distributeStatutoryDocuments(input) {
             pageNumber: pageIndex + 1,
             rowIndex: tx.rowIndex,
             txnNo: String(tx.parsed?.txnNo || '').slice(0, 40),
+            transactionType: String(tx.parsed?.transactionType || 'OTHER').slice(0, 40),
+            transactionReference: String(tx.parsed?.transactionReference || '').slice(0, 80),
+            debitCredit: String(tx.parsed?.debitCredit || '').slice(0, 8),
+            extractionConfidence: Number(tx.parsed?.extractionConfidence) || 0,
             chequeNo: String(tx.parsed?.chequeNo || '-').slice(0, 40),
             balance: String(tx.parsed?.balance || '').slice(0, 60),
             cleanDescription: String(tx.parsed?.cleanDescription || '').slice(0, 2000),
@@ -1726,7 +1735,15 @@ async function distributeStatutoryDocuments(input) {
   }
 
   const results = [];
-  for (const [locationKey, bucket] of byLocation.entries()) {
+  const locationEntries = [...byLocation.entries()];
+  const CONCURRENCY = 5;
+
+  // For bank_statement, Get All Documents uses the fast on-demand Cloned Bank Statement PDF
+  // built from BankStatementTransaction DB rows + source Page 1 — no need to render & upload
+  // heavy per-location rasterized split PDFs during upload.
+  const shouldBuildLocationSplits = docType !== 'bank_statement';
+
+  async function processLocationEntry([locationKey, bucket]) {
     const uniqueRefs = [];
     const seen = new Set();
     for (const ref of bucket.pageRefs) {
@@ -1787,7 +1804,7 @@ async function distributeStatutoryDocuments(input) {
       docType,
       bankIndex: indexes.bankIndex,
     });
-    if (!built?.buffer?.length) continue;
+    if (!built?.buffer?.length) return;
 
     const slicedBuffer = built.buffer;
     const pageNumbers = built.pageNumbers;
@@ -1881,9 +1898,18 @@ async function distributeStatutoryDocuments(input) {
     });
   }
 
+  if (shouldBuildLocationSplits) {
+    for (let i = 0; i < locationEntries.length; i += CONCURRENCY) {
+      await Promise.all(locationEntries.slice(i, i + CONCURRENCY).map(processLocationEntry));
+    }
+  }
+
   results.sort((a, b) => a.locationName.localeCompare(b.locationName));
 
-  const matchedEmployeeCount = results.reduce((sum, row) => sum + row.matchedEmployeeCount, 0);
+  const matchedEmployeeCount = shouldBuildLocationSplits
+    ? results.reduce((sum, row) => sum + row.matchedEmployeeCount, 0)
+    : locationEntries.reduce((sum, [, bucket]) => sum + bucket.employees.size, 0);
+  const resolvedLocationCount = shouldBuildLocationSplits ? results.length : locationEntries.length;
   if (persistSources) {
     await appendSourceUploads({
       month,
@@ -1894,7 +1920,7 @@ async function distributeStatutoryDocuments(input) {
       stats: {
         pageCounts,
         statementHeaders,
-        locationCount: results.length,
+        locationCount: resolvedLocationCount,
         matchedEmployeeCount,
         matchedPages,
       },
@@ -1905,7 +1931,7 @@ async function distributeStatutoryDocuments(input) {
       { month, docType },
       {
         $set: {
-          locationCount: results.length,
+          locationCount: resolvedLocationCount,
           matchedEmployeeCount,
           matchedPages,
           expiresAt,
@@ -1938,7 +1964,7 @@ async function distributeStatutoryDocuments(input) {
     };
   }
 
-  if (!results.length) {
+  if (!resolvedLocationCount) {
     return {
       docType,
       month,
@@ -1964,8 +1990,8 @@ async function distributeStatutoryDocuments(input) {
     sourceFileNames,
     totalPages,
     matchedPages,
-    locationCount: results.length,
-    employeeCount: results.reduce((sum, row) => sum + row.matchedEmployeeCount, 0),
+    locationCount: resolvedLocationCount,
+    employeeCount: matchedEmployeeCount,
     retentionMonths: RETENTION_MONTHS,
     expiresAt,
     ...(bankMatchSummary ? { matchingSummary: bankMatchSummary } : {}),
@@ -2060,6 +2086,9 @@ async function listBankStatementTransactions({
     reviewRequired: 0,
     unmatched: 0,
     nonEmployee: 0,
+    beneficiaryExtracted: 0,
+    missingNames: 0,
+    missingAccounts: 0,
     totalAmount: 0,
   };
 
@@ -2074,6 +2103,11 @@ async function listBankStatementTransactions({
     } else {
       summary.unmatched += 1;
     }
+    if (row.status !== 'NON_EMPLOYEE_TRANSACTION') {
+      if (row.beneficiaryName) summary.beneficiaryExtracted += 1;
+      else summary.missingNames += 1;
+      if (!row.accountNumber && !row.maskedAccountLast4) summary.missingAccounts += 1;
+    }
 
     return {
       id: String(row._id),
@@ -2081,6 +2115,11 @@ async function listBankStatementTransactions({
       sourceFileName: row.sourceFileName || '',
       pageNumber: row.pageNumber || 1,
       rowIndex: row.rowIndex || 0,
+      txnNo: row.txnNo || '',
+      transactionType: row.transactionType || 'OTHER',
+      transactionReference: row.transactionReference || '',
+      debitCredit: row.debitCredit || '',
+      extractionConfidence: Number(row.extractionConfidence) || 0,
       transactionDate: row.transactionDate || '',
       particulars: row.particulars || '',
       beneficiaryName: row.beneficiaryName || '',
@@ -2108,6 +2147,19 @@ async function listBankStatementTransactions({
 
 async function resolveDocumentBuffer(document) {
   if (document.file?.length) return document.file;
+  if (document.cloudinaryPublicId) {
+    const signedUrl = getSignedStatutoryDownloadUrl(
+      document.cloudinaryPublicId,
+      document.cloudinaryResourceType || 'raw',
+    );
+    if (signedUrl) {
+      try {
+        return await fetchUrlBuffer(signedUrl);
+      } catch {
+        // Fall through to direct URL if signed fetch fails.
+      }
+    }
+  }
   if (document.cloudinaryUrl) return fetchUrlBuffer(document.cloudinaryUrl);
   throw httpError(404, 'No statutory document file found.');
 }
@@ -2150,13 +2202,48 @@ async function getStatutorySourceFile(sourceId) {
 }
 
 async function deleteStatutorySource(sourceId) {
-  const document = await StatutorySourceUpload.findById(sourceId).select('+file cloudinaryPublicId cloudinaryUrl cloudinaryResourceType fileName');
+  const document = await StatutorySourceUpload.findById(sourceId)
+    .select('+file month docType cloudinaryPublicId cloudinaryUrl cloudinaryResourceType fileName');
   if (!document) throw httpError(404, 'Uploaded file not found.');
   await deleteStoredPdf(document);
   await StatutorySourceUpload.deleteOne({ _id: document._id });
+
+  let deletedTransactions = 0;
+  if (document.docType === 'bank_statement' && document.month) {
+    const remainingSources = await StatutorySourceUpload.countDocuments({
+      month: document.month,
+      docType: 'bank_statement',
+    });
+
+    if (remainingSources === 0) {
+      const txResult = await BankStatementTransaction.deleteMany({ month: document.month });
+      deletedTransactions = txResult.deletedCount || 0;
+
+      const locDocs = await LocationStatutoryDocument.find({
+        month: document.month,
+        docType: 'bank_statement',
+      }).select('_id cloudinaryPublicId cloudinaryResourceType');
+      await Promise.all(
+        locDocs.map((locDoc) => deleteStoredPdf(locDoc).catch(() => null)),
+      );
+      if (locDocs.length) {
+        await LocationStatutoryDocument.deleteMany({
+          _id: { $in: locDocs.map((d) => d._id) },
+        });
+      }
+    } else if (document.fileName) {
+      const txResult = await BankStatementTransaction.deleteMany({
+        month: document.month,
+        sourceFileName: document.fileName,
+      });
+      deletedTransactions = txResult.deletedCount || 0;
+    }
+  }
+
   return {
     id: String(document._id),
     fileName: document.fileName || '',
+    deletedTransactions,
     deleted: true,
   };
 }
@@ -2177,6 +2264,7 @@ async function purgeExpiredStatutoryDocuments() {
     await StatutorySourceUpload.deleteOne({ _id: document._id });
     deleted += 1;
   }
+  await BankStatementTransaction.deleteMany({ expiresAt: { $lte: now } });
   return { deleted };
 }
 

@@ -40,9 +40,9 @@ const MATCHING_METHOD = Object.freeze({
 
 const IFSC_REGEX = /\b([A-Z]{4}0[A-Z0-9]{6})\b/i;
 const DATE_START_REGEX = /^\s*(\d{1,2}[\/\-](?:\d{1,2}|[A-Za-z]{3})[\/\-]\d{2,4}|\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2})\b/;
-const TX_MARKER_REGEX = /\b(?:NEFT_OUT|IMPS_OUT|RTGS_OUT|NEFT|IMPS|RTGS|UPI|IFT|BY TRANSFER|TO TRANSFER)\s*[:\/\-]/i;
+const TX_MARKER_REGEX = /\b(?:NEFT_OUT|IMPS_OUT|RTGS_OUT|NEFT_IN|IMPS_IN|RTGS_IN|NRTGS|NEFT|IMPS|RTGS|UPI|IFT|BY TRANSFER|TO TRANSFER|SWEEP\s+TRANSFER)\s*[:\/\-]|\bTo\s*:\s*[X*]{2,}\d{4}\s*:/i;
 const HEADER_FOOTER_REGEX = /^(?:page\s+\d+(?:\s+of\s+\d+)?|statement\s+of\s+account|account\s+statement|date\s+particulars|txn\s+date|value\s+date|opening\s+balance|closing\s+balance|brought\s+forward|carried\s+forward|balance\s+[bc]\/f|total\b|end\s+of\s+statement|\*{3,}|-{5,}|_{5,})/i;
-const NON_EMPLOYEE_PATTERN = /\b(?:SMS\s*CH(?:AR)?G(?:E|ES)?|BANK\s*CH(?:AR)?G(?:E|ES)?|SERVICE\s*CH(?:AR)?G(?:E|ES)?|NEFT\s*CH(?:AR)?G(?:E|ES)?|RTGS\s*CH(?:AR)?G(?:E|ES)?|IMPS\s*CH(?:AR)?G(?:E|ES)?|TRANSFER\s*CH(?:AR)?G(?:E|ES)?|MIN(?:IMUM)?\s*BAL(?:ANCE)?\s*CH(?:AR)?G(?:E|ES)?|CHEQUE\s*(?:RETURN|BOUNCE)\s*CH(?:AR)?G(?:E|ES)?|DEBIT\s*CARD\s*(?:ANNUAL\s*)?FEE|AMC\s*CH(?:AR)?G(?:E|ES)?|ANNUAL\s*MAINTENANCE\s*CH(?:AR)?G(?:E|ES)?|GST\b|CGST\b|SGST\b|IGST\b|TDS\b|INTEREST\s*(?:PAID|CREDITED|CAPITALIZED|EARNED)|INT\.?\s*PD\b|ATM\s*(?:WDL|CASH|WITHDRAWAL)|CASH\s*(?:WITHDRAWAL|DEPOSIT)|SELF\s*WITHDRAWAL|AUTO\s*DEBIT|EMI\s*(?:RECOVERY|DEBIT)|LOAN\s*(?:RECOVERY|EMI)|ELECTRICITY\s*BILL|UTILITY\s*BILL|TAX\s*PAYMENT|INCOME\s*TAX|OPENING\s*BALANCE|CLOSING\s*BALANCE|BALANCE\s*B\/F|BALANCE\s*C\/F)\b/i;
+const NON_EMPLOYEE_PATTERN = /\b(?:POWER\s+GRID\s+CORPORATION|NHPC\s+LIMITED|EPFO?|SHREEJI\s+CARETAKER(?:\s+COM(?:PANY)?)?|NRTGS|SWEEP\s+TRANSFER|REPAYMENT\s+CREDIT|NEFT_IN|IMPS_IN|RTGS_IN|SMS\s*CH(?:AR)?G(?:E|ES)?|BANK\s*CH(?:AR)?G(?:E|ES)?|SERVICE\s*CH(?:AR)?G(?:E|ES)?|NEFT\s*CH(?:AR)?G(?:E|ES)?|RTGS\s*CH(?:AR)?G(?:E|ES)?|IMPS\s*CH(?:AR)?G(?:E|ES)?|TRANSFER\s*CH(?:AR)?G(?:E|ES)?|MIN(?:IMUM)?\s*BAL(?:ANCE)?\s*CH(?:AR)?G(?:E|ES)?|CHEQUE\s*(?:RETURN|BOUNCE)\s*CH(?:AR)?G(?:E|ES)?|DEBIT\s*CARD\s*(?:ANNUAL\s*)?FEE|AMC\s*CH(?:AR)?G(?:E|ES)?|ANNUAL\s*MAINTENANCE\s*CH(?:AR)?G(?:E|ES)?|GST\b|CGST\b|SGST\b|IGST\b|TDS\b|INTEREST\s*(?:PAID|CREDITED|CAPITALIZED|EARNED)|INT\.?\s*PD\b|ATM\s*(?:WDL|CASH|WITHDRAWAL)|CASH\s*(?:WITHDRAWAL|DEPOSIT)|SELF\s*WITHDRAWAL|AUTO\s*DEBIT|EMI\s*(?:RECOVERY|DEBIT)|LOAN\s*(?:RECOVERY|EMI)|ELECTRICITY\s*BILL|UTILITY\s*BILL|TAX\s*PAYMENT|INCOME\s*TAX|OPENING\s*BALANCE|CLOSING\s*BALANCE|BALANCE\s*B\/F|BALANCE\s*C\/F|RETURN(?:ED)?\s*(?:NEFT|IMPS|RTGS|TXN|TRANSACTION|CREDIT|DEBIT)?)\b/i;
 
 /**
  * Normalize a bank account number as a string.
@@ -270,12 +270,17 @@ function buildBankEmployeeIndex(employees = [], { locationMap = new Map(), wages
 
 function cleanExtractedBeneficiary(raw) {
   return String(raw || '')
+    .replace(/\b[A-Z]{4}0[A-Z0-9]{6}\b/gi, ' ')
     .replace(/\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/g, ' ')
     .replace(/\b\d{2}[\/\-]\d{2}[\/\-]\d{2,4}\b/g, ' ')
-    .replace(/\b[A-Z]\d{6,12}\b/g, ' ')
-    .replace(/\b(?:Cr|Dr)\.?\b/gi, ' ')
-    .replace(/[-–]+/g, ' ')
+    .replace(/\b[A-Z]{1,4}\d{5,16}\b/g, ' ')
+    .replace(/\b\d{5,}\b/g, ' ')
+    .replace(/\b(?:NEFT_OUT|IMPS_OUT|RTGS_OUT|NEFT_IN|IMPS_IN|RTGS_IN|NEFT|IMPS|RTGS|UPI|IFT|INB|P2A|P2M|TRANSFER|SALARY|PAYMENT|CHQ|TXN|UTR|REF)\b/gi, ' ')
+    .replace(/\b(?:Cr|Dr)(?:\.(?!\w)|\b)/gi, ' ')
+    .replace(/(?:^|\s)[.,:;–-]+(?=\s|$)/g, ' ')
+    .replace(/[/|*]+/g, ' ')
     .replace(/\s+/g, ' ')
+    .replace(/^[.,:;\-–/\s]+|[.,:;\-–/\s]+$/g, '')
     .trim();
 }
 
@@ -326,6 +331,24 @@ function parseBankStatementHeader(page1Text) {
   };
 }
 
+function detectTransactionType(text) {
+  if (/\bRETURN(?:ED)?\b/i.test(text)) return 'RETURN';
+  if (/\bNEFT_OUT\b/i.test(text)) return 'NEFT_OUT';
+  if (/\bNEFT_IN\b/i.test(text)) return 'NEFT_IN';
+  if (/\bIMPS_OUT\b/i.test(text)) return 'IMPS_OUT';
+  if (/\bIMPS_IN\b/i.test(text)) return 'IMPS_IN';
+  if (/\bRTGS_OUT\b/i.test(text)) return 'RTGS_OUT';
+  if (/\bRTGS_IN\b/i.test(text)) return 'RTGS_IN';
+  if (/\bNRTGS\b/i.test(text)) return 'NRTGS';
+  if (/\bSWEEP\s+TRANSFER\b/i.test(text)) return 'SWEEP_TRANSFER';
+  if (/\bTo\s*:\s*[X*]{2,}\d{4}\s*:/i.test(text)) return 'MASKED_TRANSFER';
+  if (/\bUPI\b/i.test(text)) return 'UPI';
+  if (/\bNEFT\b/i.test(text)) return 'NEFT';
+  if (/\bIMPS\b/i.test(text)) return 'IMPS';
+  if (/\bRTGS\b/i.test(text)) return 'RTGS';
+  return 'OTHER';
+}
+
 /**
  * Parse a bank transaction's raw text into structured fields.
  * Preserves leading zeros on account numbers and distinguishes masked accounts from full accounts.
@@ -334,11 +357,18 @@ function parseBankTransactionText(rawText) {
   const text = String(rawText || '').replace(/\s+/g, ' ').trim();
   const dateMatch = DATE_START_REGEX.exec(text) || /\b(\d{2}[\/-]\d{2}[\/-]\d{4})\b/.exec(text);
   const txnNoMatch = /\b([A-Z]\d{6,12})\b/.exec(text);
+  const refMatch = /(?:NEFT_OUT|IMPS_OUT|RTGS_OUT|NEFT_IN|IMPS_IN|RTGS_IN|NRTGS|NEFT|IMPS|RTGS|UPI|IFT)\s*[:\/\-]\s*([A-Z0-9]{8,24})\b/i.exec(text);
   const balanceMatch = /\b(\d{1,3}(?:,\d{2,3})*\.\d{2})\b/.exec(text);
-  const crDrMatch = /\b(Cr|Dr)\.?\b/i.exec(text);
+  const crDrMatch = /\b(Cr|Dr)(?:\.(?!\w)|\b)/i.exec(text);
+  const transactionType = detectTransactionType(text);
   const result = {
     rawText: text,
+    descriptionRaw: String(rawText || ''),
+    transactionType,
+    transactionReference: refMatch ? refMatch[1].toUpperCase() : '',
     txnNo: txnNoMatch ? txnNoMatch[1] : '',
+    debitCredit: crDrMatch ? crDrMatch[1].toUpperCase() : '',
+    extractionConfidence: 0,
     chequeNo: '-',
     balance: balanceMatch ? `${balanceMatch[1]}${crDrMatch ? ` ${crDrMatch[1]}.` : ''}` : '',
     cleanDescription: '',
@@ -350,12 +380,20 @@ function parseBankTransactionText(rawText) {
     amount: 0,
     location: '',
     phone: '',
-    isNonEmployeeHint: NON_EMPLOYEE_PATTERN.test(text),
+    isNonEmployeeHint: NON_EMPLOYEE_PATTERN.test(text) || transactionType === 'NEFT_IN' || transactionType === 'RETURN',
   };
   if (!text) return result;
 
-  // 1. Detect masked account (e.g. To:XXXX1125)
+  // 1. Detect masked account (e.g. To:XXXX0827:JITENDRAPAL SINGH)
   result.maskedAccountLast4 = extractMaskedAccountLast4(text);
+  const maskedWithName = /\bTo\s*:\s*[X*]{2,}(\d{4})\s*:\s*([^/\n]{2,120})/i.exec(text);
+  if (maskedWithName) {
+    result.maskedAccountLast4 = maskedWithName[1];
+    const candidateName = cleanExtractedBeneficiary(maskedWithName[2]);
+    if (candidateName) {
+      result.beneficiary = candidateName;
+    }
+  }
 
   // 2. Detect IFSC
   const ifscMatch = IFSC_REGEX.exec(text);
@@ -363,21 +401,39 @@ function parseBankTransactionText(rawText) {
     result.ifsc = normalizeIFSC(ifscMatch[1]);
   }
 
-  // 3. Pattern: NEFT_OUT:REF/BENEFICIARY/IFSC/ACCOUNT [- AMOUNT]
-  const neftOut = /NEFT_OUT:[^/]*\/([^/]+)\/([A-Z]{4}0[A-Z0-9]{6})\/(\d{9,20})(?:\s*[-–]\s*([\d,]+\.\d{2}))?/i.exec(text);
+  // 3. Pattern: NEFT_OUT/IMPS_OUT/RTGS_OUT:REF/BENEFICIARY/IFSC/ACCOUNT [- AMOUNT]
+  const neftOut = /(?:NEFT_OUT|IMPS_OUT|RTGS_OUT|NEFT_IN|IMPS_IN|RTGS_IN):([^/\s]*)\/([^/]+)\/([A-Z]{4}0[A-Z0-9]{6})\/(\d{9,20})(?:\s*[-–]\s*([\d,]+\.\d{2}))?/i.exec(text);
   if (neftOut) {
-    result.beneficiary = cleanExtractedBeneficiary(neftOut[1]);
-    result.ifsc = normalizeIFSC(neftOut[2]);
-    result.accountNumber = normalizeAccountNumber(neftOut[3]);
-    if (neftOut[4]) result.amount = parseAmountValue(neftOut[4]);
+    if (neftOut[1] && !result.transactionReference) result.transactionReference = neftOut[1].toUpperCase();
+    result.beneficiary = cleanExtractedBeneficiary(neftOut[2]);
+    result.ifsc = normalizeIFSC(neftOut[3]);
+    result.accountNumber = normalizeAccountNumber(neftOut[4]);
+    if (neftOut[5]) result.amount = parseAmountValue(neftOut[5]);
   }
 
-  // 4. Pattern: NEFT_OUT:REF/BENEFICIARY/ACCOUNT (missing IFSC)
+  // 4. Pattern: NEFT_OUT/IMPS_OUT/RTGS_OUT:REF/BENEFICIARY/ACCOUNT (missing IFSC)
   if (!result.accountNumber) {
-    const neftNoIfsc = /(?:NEFT_OUT|IMPS_OUT|RTGS_OUT):[^/]*\/([^/]+)\/(\d{9,20})(?:\b|$)/i.exec(text);
+    const neftNoIfsc = /(?:NEFT_OUT|IMPS_OUT|RTGS_OUT|NEFT_IN|IMPS_IN|RTGS_IN):([^/\s]*)\/([^/]+)\/(\d{9,20})(?:\b|$)/i.exec(text);
     if (neftNoIfsc) {
-      result.beneficiary = result.beneficiary || cleanExtractedBeneficiary(neftNoIfsc[1]);
-      result.accountNumber = normalizeAccountNumber(neftNoIfsc[2]);
+      if (neftNoIfsc[1] && !result.transactionReference) result.transactionReference = neftNoIfsc[1].toUpperCase();
+      result.beneficiary = result.beneficiary || cleanExtractedBeneficiary(neftNoIfsc[2]);
+      result.accountNumber = normalizeAccountNumber(neftNoIfsc[3]);
+    }
+  }
+
+  // 4b. Pattern: UPI/DR/REF/BENEFICIARY/... or IMPS/P2A/REF/BENEFICIARY/...
+  if (!result.beneficiary) {
+    const upiOrImps = /\b(?:UPI|IMPS)[\/\-](?:DR|CR|P2A|P2M)[\/\-][^/\-]+[\/\-]([^/\-\d][^/\-]{2,60}?)(?:[\/\-]|$)/i.exec(text);
+    if (upiOrImps && !IFSC_REGEX.test(upiOrImps[1])) {
+      result.beneficiary = cleanExtractedBeneficiary(upiOrImps[1]);
+    }
+  }
+
+  // 4c. Pattern: BY TRANSFER / TO TRANSFER with * or / or - delimiters
+  if (!result.beneficiary) {
+    const transferStar = /\b(?:BY|TO)\s+TRANSFER[\s\-:]+(?:INB\s+)?(?:NEFT|IMPS|RTGS|IFT)?[\*\-\/](?:[A-Z]{4}0[A-Z0-9]{6})[\*\-\/][^\*\-\/]+[\*\-\/]([^\*\-\/\d][^\*\-\/]{2,60}?)(?:[\*\-\/]|$)/i.exec(text);
+    if (transferStar) {
+      result.beneficiary = cleanExtractedBeneficiary(transferStar[1]);
     }
   }
 
@@ -401,20 +457,22 @@ function parseBankTransactionText(rawText) {
   if (!result.beneficiary) {
     const slashNeft = /\b(?:NEFT|IMPS|RTGS|IFT)[\/\-]([^/\-\d][^/\-]{2,60}?)(?:[\/\-]|$)/i.exec(text);
     if (slashNeft && !IFSC_REGEX.test(slashNeft[1])) {
-      result.beneficiary = slashNeft[1].trim();
+      result.beneficiary = cleanExtractedBeneficiary(slashNeft[1]);
     }
   }
   if (!result.beneficiary && result.ifsc) {
     const beforeIfsc = new RegExp(`([^\\/\\-\\*\\d]{3,60})[\\/\\-\\*]+${result.ifsc}`, 'i').exec(text);
     if (beforeIfsc) {
-      const cleaned = beforeIfsc[1].replace(/^(?:NEFT_OUT|IMPS_OUT|RTGS_OUT|NEFT|IMPS|RTGS|UPI|TO|BY\s+TRANSFER)[:\s\/\-]*/i, '').trim();
+      const cleaned = cleanExtractedBeneficiary(
+        beforeIfsc[1].replace(/^(?:NEFT_OUT|IMPS_OUT|RTGS_OUT|NEFT|IMPS|RTGS|UPI|TO|BY\s+TRANSFER)[:\s\/\-]*/i, ''),
+      );
       if (cleaned.length >= 3) result.beneficiary = cleaned;
     }
   }
   if (!result.beneficiary && result.accountNumber) {
     const afterAcc = new RegExp(`${result.accountNumber}[\\/\\-\\*\\s]+([A-Za-z][A-Za-z .']{2,50})`, 'i').exec(text);
     if (afterAcc) {
-      result.beneficiary = afterAcc[1].trim();
+      result.beneficiary = cleanExtractedBeneficiary(afterAcc[1]);
     }
   }
 
@@ -445,12 +503,22 @@ function parseBankTransactionText(rawText) {
   }
   cleanDesc = cleanDesc
     .replace(/\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/g, ' ')
-    .replace(/\b(?:Cr|Dr)\.?\b/gi, ' ')
+    .replace(/\b(?:Cr|Dr)(?:\.(?!\w)|\b)/gi, ' ')
     .replace(/\s+[-–]\s+/g, ' ')
     .replace(/\s+\//g, '/')
     .replace(/\s+/g, ' ')
     .trim();
   result.cleanDescription = cleanDesc || text;
+
+  // 11. Compute extraction confidence (0..1)
+  let conf = 0;
+  if (result.beneficiary) conf += 0.35;
+  if (result.accountNumber) conf += 0.3;
+  else if (result.maskedAccountLast4) conf += 0.15;
+  if (result.ifsc) conf += 0.15;
+  if (result.transactionReference || result.txnNo) conf += 0.1;
+  if (result.amount > 0 || result.transactionDate) conf += 0.1;
+  result.extractionConfidence = Number(Math.min(1, conf).toFixed(2));
 
   return result;
 }
@@ -540,6 +608,34 @@ function findFuzzyNameCandidates(normName, index, minSimilarity = 0.78) {
 }
 
 /**
+ * Scan a cleaned transaction description for an exact whole-word match of any known
+ * active employee's full name (longest match first) so no employee name is missed or
+ * polluted with surrounding transfer keywords / extra words.
+ */
+function findExactEmployeeNameInDescription(rawText, index) {
+  if (!rawText || !index?.records?.length) return '';
+  const cleanedNorm = normalizeName(cleanExtractedBeneficiary(rawText));
+  if (!cleanedNorm) return '';
+  const padded = ` ${cleanedNorm} `;
+
+  let bestName = '';
+  let bestLen = 0;
+
+  for (const entry of index.records) {
+    const candidates = [entry.normName, entry.normHolderName].filter((n) => n && n.length >= 4);
+    for (const candidate of candidates) {
+      if (candidate.length <= bestLen) continue;
+      if (padded.includes(` ${candidate} `)) {
+        bestLen = candidate.length;
+        bestName = entry.displayName || candidate.toUpperCase();
+      }
+    }
+  }
+
+  return bestName;
+}
+
+/**
  * Strict, priority-based matching of a single bank transaction against existing DB employees.
  *
  * Accepts either a parsed transaction object or raw transaction text / fields:
@@ -552,9 +648,21 @@ function matchBankTransaction(txInput, index) {
   const rawAccountField = txInput?.accountNumber ?? '';
   const maskedFromAccountField = extractMaskedAccountLast4(rawAccountField);
 
+  let beneficiary = String(txInput?.beneficiary ?? txInput?.employeeName ?? txInput?.name ?? parsedFromRaw.beneficiary ?? '').trim();
+  if (txInput?.rawText && index?.byNormalizedName) {
+    const currentNorm = normalizeName(beneficiary);
+    if (!currentNorm || !index.byNormalizedName.has(currentNorm)) {
+      const exactFromDesc = findExactEmployeeNameInDescription(txInput.rawText, index);
+      if (exactFromDesc) {
+        beneficiary = exactFromDesc;
+        parsedFromRaw.beneficiary = exactFromDesc;
+      }
+    }
+  }
+
   const tx = {
     rawText: String(txInput?.rawText || parsedFromRaw.rawText || ''),
-    beneficiary: String(txInput?.beneficiary ?? txInput?.employeeName ?? txInput?.name ?? parsedFromRaw.beneficiary ?? '').trim(),
+    beneficiary,
     accountNumber: normalizeAccountNumber(rawAccountField) || parsedFromRaw.accountNumber || '',
     ifsc: normalizeIFSC(txInput?.ifsc ?? txInput?.ifscCode ?? txInput?.bankRoutingCode ?? parsedFromRaw.ifsc ?? ''),
     maskedAccountLast4: String(txInput?.maskedAccountLast4 || maskedFromAccountField || parsedFromRaw.maskedAccountLast4 || '').replace(/\D/g, '').slice(-4),
@@ -1152,16 +1260,29 @@ function matchBankStatementPage(pageInput, index, {
   const nonEmployee = [];
 
   for (const row of rows) {
-    const match = matchBankTransaction({
+    const exactDescName = findExactEmployeeNameInDescription(row.rawText, index);
+    const currentNorm = normalizeName(row.parsed?.beneficiary || '');
+    const parsed = {
       ...row.parsed,
+      beneficiary: (exactDescName && (!currentNorm || !index?.byNormalizedName?.has(currentNorm)))
+        ? exactDescName
+        : (row.parsed?.beneficiary || ''),
+    };
+
+    const match = matchBankTransaction({
+      ...parsed,
       rawText: row.rawText,
     }, index);
+
+    if (match.status === MATCH_STATUS.EXACT_MATCH && match.matchedEmployeeName) {
+      parsed.beneficiary = match.matchedEmployeeName;
+    }
 
     const record = {
       pageIndex,
       rowIndex: row.rowIndex,
       rawText: row.rawText,
-      parsed: row.parsed,
+      parsed,
       bbox: row.bbox,
       shouldHighlight: match.status === MATCH_STATUS.EXACT_MATCH && Boolean(row.bbox),
       ...match,
