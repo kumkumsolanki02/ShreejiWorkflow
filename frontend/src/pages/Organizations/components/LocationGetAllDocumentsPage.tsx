@@ -35,7 +35,12 @@ import {
 	type StatutoryDocType,
 } from '../../../services/statutoryDocumentService';
 import { downloadBlob, type PdfAction } from '../../../utils/pdfOutput';
-import { downloadLocationDocumentsPack, type PackDocumentKey } from '../utils/locationDocumentsPack';
+import {
+	downloadLocationDocumentsPack,
+	type PackDocumentKey,
+	type PackStepStatus,
+} from '../utils/locationDocumentsPack';
+import DocumentPackPipelineModal from './DocumentPackPipelineModal';
 
 type LocationGetAllDocumentsPageProps = {
 	organizationId: string;
@@ -178,6 +183,8 @@ function LocationGetAllDocumentsPage({
 	const [isDownloadingClone, setIsDownloadingClone] = useState(false);
 	const [busyAction, setBusyAction] = useState<'download' | 'print' | null>(null);
 	const [progress, setProgress] = useState('');
+	const [stepStatuses, setStepStatuses] = useState<Partial<Record<PackDocumentKey, PackStepStatus>>>({});
+	const [activeStepKey, setActiveStepKey] = useState<PackDocumentKey | null>(null);
 	const [statutoryReady, setStatutoryReady] = useState<Partial<Record<StatutoryDocType, boolean>>>({});
 	const [bankCloneCount, setBankCloneCount] = useState(0);
 
@@ -271,6 +278,10 @@ function LocationGetAllDocumentsPage({
 		if (!canExport) return;
 		setIsDownloading(true);
 		setBusyAction(action);
+		const initialStatuses: Partial<Record<PackDocumentKey, PackStepStatus>> = {};
+		for (const doc of selectedDocs) initialStatuses[doc.key] = 'pending';
+		setStepStatuses(initialStatuses);
+		setActiveStepKey(selectedDocs[0]?.key || null);
 		try {
 			const result = await downloadLocationDocumentsPack({
 				organizationId,
@@ -282,6 +293,10 @@ function LocationGetAllDocumentsPage({
 				documents: selectedDocs.map((doc) => doc.key),
 				action,
 				onProgress: setProgress,
+				onStep: ({ key, status }) => {
+					setStepStatuses((current) => ({ ...current, [key]: status }));
+					if (status === 'processing') setActiveStepKey(key);
+				},
 			});
 
 			if (result.downloaded === 0) {
@@ -315,6 +330,7 @@ function LocationGetAllDocumentsPage({
 			setIsDownloading(false);
 			setBusyAction(null);
 			setProgress('');
+			setActiveStepKey(null);
 		}
 	}
 
@@ -635,6 +651,19 @@ function LocationGetAllDocumentsPage({
 					</Box>
 				</Box>
 			</ContentCard>
+
+			<DocumentPackPipelineModal
+				isOpen={isDownloading}
+				action={busyAction}
+				items={selectedDocs.map((doc) => ({
+					key: doc.key,
+					title: doc.title,
+					icon: doc.icon,
+				}))}
+				stepStatuses={stepStatuses}
+				activeKey={activeStepKey}
+				progressText={progress}
+			/>
 		</Stack>
 	);
 }

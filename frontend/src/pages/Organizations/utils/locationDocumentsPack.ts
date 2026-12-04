@@ -32,6 +32,14 @@ export type PackDocumentKey =
 	| 'epf_ecr'
 	| 'esic';
 
+export type PackStepStatus = 'pending' | 'processing' | 'done' | 'skipped';
+
+export type PackStepEvent = {
+	key: PackDocumentKey;
+	month: string;
+	status: Exclude<PackStepStatus, 'pending'>;
+};
+
 export type LocationDocumentsPackInput = {
 	organizationId: string;
 	locationId: string;
@@ -42,6 +50,7 @@ export type LocationDocumentsPackInput = {
 	documents: PackDocumentKey[];
 	action?: Extract<PdfAction, 'download' | 'print'>;
 	onProgress?: (label: string) => void;
+	onStep?: (event: PackStepEvent) => void;
 };
 
 export type LocationDocumentsPackResult = {
@@ -276,6 +285,7 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 		documents,
 		action = 'download',
 		onProgress,
+		onStep,
 	} = input;
 	const merged = await PDFDocument.create();
 	const skipped: string[] = [];
@@ -286,6 +296,7 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 		for (const key of documents) {
 			const label = `${LABELS[key]} · ${month}`;
 			onProgress?.(label);
+			onStep?.({ key, month, status: 'processing' });
 			try {
 				const blob = await builders[key](organizationId, locationId, month, context);
 				const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -297,9 +308,11 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 				const pages = await merged.copyPages(source, source.getPageIndices());
 				pages.forEach((page) => merged.addPage(page));
 				downloaded += 1;
+				onStep?.({ key, month, status: 'done' });
 			} catch (error) {
 				if (error instanceof EmptyDocumentError) {
 					skipped.push(label);
+					onStep?.({ key, month, status: 'skipped' });
 					continue;
 				}
 				throw error;
