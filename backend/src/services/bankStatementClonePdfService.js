@@ -542,7 +542,12 @@ async function generateLocationBankStatementClonePdf({ organizationId, locationI
       locationId,
       ...(organizationId ? { organizationId } : {}),
       status: 'EXACT_MATCH',
-      expiresAt: { $gt: new Date() },
+      // Same 5-month retention as Statutory PDFs / Bank Data purge.
+      $or: [
+        { expiresAt: { $gt: new Date() } },
+        { expiresAt: null },
+        { expiresAt: { $exists: false } },
+      ],
     })
       .sort({ pageNumber: 1, rowIndex: 1, createdAt: 1 })
       .lean(),

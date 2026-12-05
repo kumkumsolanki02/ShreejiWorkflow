@@ -1936,7 +1936,8 @@ async function distributeStatutoryDocuments(input) {
       });
     }
     if (bankTransactionsToSave.length > 0) {
-      await BankStatementTransaction.insertMany(bankTransactionsToSave);
+      // Validate so every Bank Data row always carries the same 5-month expiresAt as PDFs.
+      await BankStatementTransaction.insertMany(bankTransactionsToSave, { ordered: false });
     }
   }
 
@@ -2264,24 +2265,27 @@ async function listBankStatementTransactions({
   organizationId,
   search,
 } = {}) {
-  const filter = { ...notExpiredFilter() };
-  if (month) filter.month = month;
-  if (status && status !== 'ALL') filter.status = status;
-  if (locationId) filter.locationId = locationId;
-  if (organizationId) filter.organizationId = organizationId;
+  const parts = [notExpiredFilter()];
+  if (month) parts.push({ month });
+  if (status && status !== 'ALL') parts.push({ status });
+  if (locationId) parts.push({ locationId });
+  if (organizationId) parts.push({ organizationId });
   if (search && String(search).trim()) {
     const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(escaped, 'i');
-    filter.$or = [
-      { matchedEmployeeName: regex },
-      { beneficiaryName: regex },
-      { accountNumber: regex },
-      { ifsc: regex },
-      { locationName: regex },
-      { particulars: regex },
-    ];
+    parts.push({
+      $or: [
+        { matchedEmployeeName: regex },
+        { beneficiaryName: regex },
+        { accountNumber: regex },
+        { ifsc: regex },
+        { locationName: regex },
+        { particulars: regex },
+      ],
+    });
   }
 
+  const filter = parts.length === 1 ? parts[0] : { $and: parts };
   const rows = await BankStatementTransaction.find(filter)
     .sort({ pageNumber: 1, rowIndex: 1, createdAt: 1 })
     .lean();
@@ -2458,32 +2462,77 @@ async function deleteStatutorySource(sourceId) {
   };
 }
 
+/**
+ * Delete statutory PDFs + Bank Data rows older than RETENTION_MONTHS.
+ * Bank Data follows the same clock as uploaded bank statement PDFs (expiresAt from upload).
+ * Legacy rows without expiresAt are removed from createdAt + 5 months.
+ */
 async function purgeExpiredStatutoryDocuments() {
   const now = new Date();
-  const expiredLocations = await LocationStatutoryDocument.find({ expiresAt: { $lte: now } }).select('_id cloudinaryPublicId cloudinaryResourceType');
-  const expiredSources = await StatutorySourceUpload.find({ expiresAt: { $lte: now } }).select('_id cloudinaryPublicId cloudinaryResourceType');
+  const retentionCutoff = addMonths(now, -RETENTION_MONTHS);
+  const expiredLocations = await LocationStatutoryDocument.find({ expiresAt: { $lte: now } })
+    .select('_id cloudinaryPublicId cloudinaryResourceType month docType');
+  const expiredSources = await StatutorySourceUpload.find({ expiresAt: { $lte: now } })
+    .select('_id cloudinaryPublicId cloudinaryResourceType month docType fileName');
 
   let deleted = 0;
+  const expiredBankMonths = new Set();
+
   for (const document of expiredLocations) {
     await deleteStoredPdf(document);
     await LocationStatutoryDocument.deleteOne({ _id: document._id });
     deleted += 1;
+    if (document.docType === 'bank_statement' && document.month) {
+      expiredBankMonths.add(document.month);
+    }
   }
   for (const document of expiredSources) {
     await deleteStoredPdf(document);
     await StatutorySourceUpload.deleteOne({ _id: document._id });
     deleted += 1;
+    if (document.docType === 'bank_statement' && document.month) {
+      expiredBankMonths.add(document.month);
+    }
   }
-  await BankStatementTransaction.deleteMany({ expiresAt: { $lte: now } });
-  return { deleted };
+
+  // Primary: rows whose expiresAt has passed (same 5-month timer as PDF uploads).
+  // Legacy: rows missing expiresAt that are older than retention from createdAt.
+  const bankTxResult = await BankStatementTransaction.deleteMany({
+    $or: [
+      { expiresAt: { $lte: now } },
+      {
+        $and: [
+          { $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }] },
+          { createdAt: { $lte: retentionCutoff } },
+        ],
+      },
+    ],
+  });
+  let deletedBankTransactions = bankTxResult.deletedCount || 0;
+
+  // Cascade: if a month no longer has any live bank statement source, drop leftover Bank Data.
+  for (const month of expiredBankMonths) {
+    const remainingSources = await StatutorySourceUpload.countDocuments({
+      month,
+      docType: 'bank_statement',
+      ...notExpiredFilter(now),
+    });
+    if (remainingSources > 0) continue;
+    const cascade = await BankStatementTransaction.deleteMany({ month });
+    deletedBankTransactions += cascade.deletedCount || 0;
+  }
+
+  return { deleted, deletedBankTransactions };
 }
 
 function startStatutoryDocumentCleanup({ intervalMs = 60 * 60 * 1000 } = {}) {
   const run = () => {
     purgeExpiredStatutoryDocuments()
       .then((result) => {
-        if (result.deleted > 0) {
-          console.log(`Purged ${result.deleted} expired statutory PDF(s) from Cloudinary and database.`);
+        if (result.deleted > 0 || result.deletedBankTransactions > 0) {
+          console.log(
+            `Purged ${result.deleted} expired statutory PDF(s) and ${result.deletedBankTransactions || 0} bank data row(s).`,
+          );
         }
       })
       .catch((error) => {

@@ -1076,9 +1076,12 @@ function BankTransactionsSection({
 			noPadding
 			icon={<WalletIcon boxSize={4} />}
 			title="Extracted Bank Statement Data"
-			subtitle="All transaction rows extracted from uploaded bank statement PDFs and stored in the database."
+			subtitle="Transaction rows from bank statement PDFs. Auto-deleted with the PDF after 5 months (Cloudinary + database)."
 			actions={(
 				<HStack spacing={2}>
+					<Badge colorScheme="orange" borderRadius="full" px={2.5} py={1}>
+						Auto-delete · 5 months
+					</Badge>
 					<Badge colorScheme="green" borderRadius="full" px={2.5} py={1}>
 						Confirmed: {summary.exactMatch}
 					</Badge>
