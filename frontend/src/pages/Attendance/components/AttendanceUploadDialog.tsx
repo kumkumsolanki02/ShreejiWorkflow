@@ -373,6 +373,11 @@ function AttendanceUploadDialog({
             hint="PDF, Excel, CSV or image (PNG, JPG, WEBP)"
             file={file}
             isDisabled={isParsing || isSaving}
+            isUploading={isParsing || isSaving}
+            uploadingTitle={isSaving ? 'Saving attendance marks' : 'Reading attendance sheet'}
+            uploadingStages={isSaving
+              ? ['Saving marks…', 'Updating register…', 'Almost done…']
+              : ['Uploading sheet…', 'Reading pages…', 'Matching employees…', 'Almost done…']}
             onFileSelect={handleFileChange}
             details={isParsing ? 'Reading sheet...' : sheetPeriodLabel ? `Sheet period: ${sheetPeriodLabel}` : ''}
           />

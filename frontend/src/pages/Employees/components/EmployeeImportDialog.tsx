@@ -117,6 +117,9 @@ function EmployeeImportDialog({ isOpen, organizationName, onClose, onImport }: E
               hint="Excel (XLSX, XLS) or CSV"
               file={file}
               isDisabled={isUploading}
+              isUploading={isUploading}
+              uploadingTitle="Importing employees"
+              uploadingStages={['Uploading Excel…', 'Validating rows…', 'Creating employees…', 'Almost done…']}
               onFileSelect={(selected) => {
                 setFile(selected);
                 setResult(null);

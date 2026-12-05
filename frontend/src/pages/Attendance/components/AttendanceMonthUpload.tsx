@@ -762,6 +762,11 @@ function AttendanceMonthUpload({
           hint="Photo (JPG, PNG, WEBP), PDF, Excel or CSV"
           file={file}
           isDisabled={isParsing || isSaving}
+          isUploading={isParsing || isSaving}
+          uploadingTitle={isSaving ? 'Saving attendance marks' : 'Reading attendance sheet'}
+          uploadingStages={isSaving
+            ? ['Saving marks…', 'Updating register…', 'Almost done…']
+            : ['Uploading sheet…', 'Reading pages…', 'Matching employees…', 'Almost done…']}
           onFileSelect={handleFileChange}
           details={[
             isParsing ? 'Reading sheet... photos can take up to a minute' : '',

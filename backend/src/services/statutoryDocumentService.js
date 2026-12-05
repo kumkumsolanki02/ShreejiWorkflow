@@ -27,7 +27,15 @@ const { loadMupdf, openPdfDocument, renderPdfPageImage } = require('../utils/pdf
 const { contentTypeForUpload, isPdfUpload } = require('../utils/statutoryUploadTypes');
 
 const DOC_TYPES = LocationStatutoryDocument.DOC_TYPES;
+/** Uploaded once per month and attached to every location's Get all documents pack. */
+const GLOBAL_DOC_TYPES = [
+	'payment_confirmation_receipt',
+	'pf_provisional_challan',
+	'esic_transaction_details',
+	'esic_transaction_details_2',
+];
 const RETENTION_MONTHS = LocationStatutoryDocument.RETENTION_MONTHS;
+const DOC_TYPE_LABEL = 'bank_statement, epf_ecr, esic, payment_confirmation_receipt, pf_provisional_challan, esic_transaction_details, or esic_transaction_details_2';
 const HIGHLIGHT_YELLOW = rgb(1, 0.92, 0.2);
 const MIN_PAGE_TEXT_CHARS = 20;
 /** Standard A4 landscape (PDF points) — bank statements print correctly at this size. */
@@ -1478,6 +1486,193 @@ async function loadExistingLocationBuffer(existing) {
 }
 
 /**
+ * Store a month-level PDF that is shared by every location (no employee matching / page split).
+ */
+async function distributeGlobalStatutoryDocuments({
+  docType,
+  month,
+  files,
+  password = '',
+  uploadedBy,
+  persistSources = true,
+}) {
+  const expiresAt = retentionExpiresAt();
+  const sourceFileNames = [];
+  const pageCounts = [];
+  let totalPages = 0;
+  let pdfFileCount = 0;
+
+  for (let sourceIndex = 0; sourceIndex < files.length; sourceIndex += 1) {
+    const file = files[sourceIndex];
+    sourceFileNames.push(file.originalname || `file-${sourceIndex + 1}`);
+    if (!isPdfUpload(file)) {
+      pageCounts.push(0);
+      continue;
+    }
+    pdfFileCount += 1;
+    const sourcePdf = await loadSourcePdf(file.buffer, password);
+    const count = sourcePdf.getPageCount();
+    pageCounts.push(count);
+    totalPages += count;
+  }
+
+  if (persistSources) {
+    await appendSourceUploads({
+      month,
+      docType,
+      files,
+      uploadedBy,
+      expiresAt,
+      stats: {
+        pageCounts,
+        locationCount: 0,
+        matchedEmployeeCount: 0,
+        matchedPages: totalPages,
+      },
+    });
+  }
+
+  const sources = (await StatutorySourceUpload.find({
+    month,
+    docType,
+    ...notExpiredFilter(),
+  }).select('-file').sort({ createdAt: -1 }).lean()).map(mapSourceRow);
+
+  return {
+    docType,
+    month,
+    sourceFileNames,
+    totalPages,
+    matchedPages: totalPages,
+    locationCount: 0,
+    employeeCount: 0,
+    retentionMonths: RETENTION_MONTHS,
+    expiresAt,
+    global: true,
+    warning: pdfFileCount
+      ? undefined
+      : 'Files uploaded. Prefer PDF so pages are counted for Get all documents.',
+    sources,
+    locations: [],
+  };
+}
+
+function looksLikePdfBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 5) return false;
+  return buffer.subarray(0, 5).toString('utf8') === '%PDF-';
+}
+
+function looksLikePngBuffer(buffer) {
+  return Buffer.isBuffer(buffer)
+    && buffer.length >= 8
+    && buffer[0] === 0x89
+    && buffer[1] === 0x50
+    && buffer[2] === 0x4e
+    && buffer[3] === 0x47;
+}
+
+function looksLikeJpegBuffer(buffer) {
+  return Buffer.isBuffer(buffer)
+    && buffer.length >= 3
+    && buffer[0] === 0xff
+    && buffer[1] === 0xd8
+    && buffer[2] === 0xff;
+}
+
+/** Fit an embedded image onto an A4 portrait page with margins. */
+async function addImageBufferAsPdfPage(output, buffer, mimeHint = '') {
+  const mime = String(mimeHint || '').toLowerCase();
+  let image;
+  if (mime.includes('png') || looksLikePngBuffer(buffer)) {
+    image = await output.embedPng(buffer);
+  } else if (mime.includes('jpeg') || mime.includes('jpg') || looksLikeJpegBuffer(buffer)) {
+    image = await output.embedJpg(buffer);
+  } else {
+    // WEBP / other raster — rasterize to PNG via canvas first.
+    const sourceImage = await loadImage(buffer);
+    const canvas = createCanvas(sourceImage.width, sourceImage.height);
+    canvas.getContext('2d').drawImage(sourceImage, 0, 0);
+    image = await output.embedPng(canvas.toBuffer('image/png'));
+  }
+
+  const pageWidth = 595.28;
+  const pageHeight = 841.89;
+  const margin = 24;
+  const maxW = pageWidth - margin * 2;
+  const maxH = pageHeight - margin * 2;
+  const scale = Math.min(maxW / image.width, maxH / image.height, 1);
+  const drawW = image.width * scale;
+  const drawH = image.height * scale;
+  const page = output.addPage([pageWidth, pageHeight]);
+  page.drawImage(image, {
+    x: (pageWidth - drawW) / 2,
+    y: (pageHeight - drawH) / 2,
+    width: drawW,
+    height: drawH,
+  });
+  return true;
+}
+
+/** Append one uploaded source (PDF or image) into an output PDF. Returns pages added. */
+async function appendGlobalSourceToPdf(output, buffer, source = {}) {
+  if (!buffer?.length) return 0;
+  const mimeType = contentTypeForUpload(source.fileName || '', source.mimeType || '');
+  const isPdf = mimeType === 'application/pdf' || looksLikePdfBuffer(buffer);
+
+  if (isPdf) {
+    const pdf = await PDFDocument.load(buffer, { ignoreEncryption: true, updateMetadata: false });
+    const pages = await output.copyPages(pdf, pdf.getPageIndices());
+    pages.forEach((page) => output.addPage(page));
+    return pages.length;
+  }
+
+  if (
+    mimeType.startsWith('image/')
+    || looksLikePngBuffer(buffer)
+    || looksLikeJpegBuffer(buffer)
+  ) {
+    await addImageBufferAsPdfPage(output, buffer, mimeType);
+    return 1;
+  }
+
+  return 0;
+}
+
+/** Serve the shared month PDF for global doc types (same file for every location). */
+async function getGlobalStatutoryDocumentFile({ month, docType }) {
+  const sources = await StatutorySourceUpload.find({
+    month,
+    docType,
+    ...notExpiredFilter(),
+  }).select('+file cloudinaryPublicId cloudinaryUrl cloudinaryResourceType mimeType fileName')
+    .sort({ createdAt: 1 });
+
+  if (!sources.length) {
+    throw httpError(404, 'No global statutory document uploaded for this month.');
+  }
+
+  const output = await PDFDocument.create();
+  let added = 0;
+  for (const source of sources) {
+    try {
+      const buffer = await resolveDocumentBuffer(source);
+      added += await appendGlobalSourceToPdf(output, buffer, source);
+    } catch (error) {
+      console.warn('Could not include global statutory source:', error.message || error);
+    }
+  }
+  if (!added) {
+    throw httpError(404, 'No readable PDF/image for this global statutory document.');
+  }
+
+  return {
+    mimeType: 'application/pdf',
+    fileName: `${docType}-${month}.pdf`,
+    file: Buffer.from(await output.save({ useObjectStreams: true, updateFieldAppearances: false })),
+  };
+}
+
+/**
  * Split uploaded statutory PDFs by location employees, store source + location PDFs (Mongo + Cloudinary).
  */
 async function distributeStatutoryDocuments(input) {
@@ -1491,13 +1686,24 @@ async function distributeStatutoryDocuments(input) {
     replaceLocationDocs = false,
   } = input;
   if (!DOC_TYPES.includes(docType)) {
-    throw httpError(400, 'Document type must be bank_statement, epf_ecr, or esic.');
+    throw httpError(400, `Document type must be ${DOC_TYPE_LABEL}.`);
   }
   if (!/^\d{4}-\d{2}$/.test(month)) {
     throw httpError(400, 'Choose a valid month (YYYY-MM).');
   }
   if (!files?.length) {
     throw httpError(400, 'Upload at least one file.');
+  }
+
+  if (GLOBAL_DOC_TYPES.includes(docType)) {
+    return distributeGlobalStatutoryDocuments({
+      docType,
+      month,
+      files,
+      password,
+      uploadedBy,
+      persistSources,
+    });
   }
 
   if (replaceLocationDocs) {
@@ -2166,7 +2372,11 @@ async function resolveDocumentBuffer(document) {
 
 async function getStatutoryDocumentFile({ organizationId, locationId, month, docType }) {
   if (!DOC_TYPES.includes(docType)) {
-    throw httpError(400, 'Document type must be bank_statement, epf_ecr, or esic.');
+    throw httpError(400, `Document type must be ${DOC_TYPE_LABEL}.`);
+  }
+
+  if (GLOBAL_DOC_TYPES.includes(docType)) {
+    return getGlobalStatutoryDocumentFile({ month, docType });
   }
 
   const document = await LocationStatutoryDocument.findOne({
@@ -2287,7 +2497,10 @@ function startStatutoryDocumentCleanup({ intervalMs = 60 * 60 * 1000 } = {}) {
 /** Re-split already uploaded source PDFs for a month (no duplicate source rows). */
 async function reprocessStatutoryDocuments({ month, docType, password = '', uploadedBy } = {}) {
   if (!DOC_TYPES.includes(docType)) {
-    throw httpError(400, 'Document type must be bank_statement, epf_ecr, or esic.');
+    throw httpError(400, `Document type must be ${DOC_TYPE_LABEL}.`);
+  }
+  if (GLOBAL_DOC_TYPES.includes(docType)) {
+    throw httpError(400, 'Global documents do not need reprocessing — upload replaces or adds month files.');
   }
   if (!/^\d{4}-\d{2}$/.test(month)) {
     throw httpError(400, 'Choose a valid month (YYYY-MM).');
@@ -2321,6 +2534,7 @@ async function reprocessStatutoryDocuments({ month, docType, password = '', uplo
 
 module.exports = {
   DOC_TYPES,
+  GLOBAL_DOC_TYPES,
   RETENTION_MONTHS,
   distributeStatutoryDocuments,
   reprocessStatutoryDocuments,

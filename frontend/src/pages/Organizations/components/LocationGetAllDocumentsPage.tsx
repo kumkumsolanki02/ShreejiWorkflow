@@ -117,6 +117,34 @@ const DOCUMENTS: DocOption[] = [
 		description: 'ESIC pages matched by employee IP / ESIC number from Statutory PDFs upload.',
 		icon: <FileIcon boxSize={5} />,
 	},
+	{
+		key: 'payment_confirmation_receipt',
+		title: 'Payment confirmation receipt',
+		formLabel: 'Payment receipt',
+		description: 'Global monthly receipt from Statutory PDFs — same file for every location.',
+		icon: <WalletIcon boxSize={5} />,
+	},
+	{
+		key: 'pf_provisional_challan',
+		title: 'PF Provisional Challan',
+		formLabel: 'PF challan',
+		description: 'Global monthly PF provisional challan from Statutory PDFs — same file for every location.',
+		icon: <FolderIcon boxSize={5} />,
+	},
+	{
+		key: 'esic_transaction_details',
+		title: 'ESIC Transaction Details',
+		formLabel: 'ESIC txn details',
+		description: 'Global monthly ESIC transaction details from Statutory PDFs — same file for every location.',
+		icon: <FileIcon boxSize={5} />,
+	},
+	{
+		key: 'esic_transaction_details_2',
+		title: 'ESIC Transaction Details 2',
+		formLabel: 'ESIC txn details 2',
+		description: 'Second global monthly ESIC transaction PDF from Statutory PDFs — same file for every location.',
+		icon: <FileIcon boxSize={5} />,
+	},
 ];
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -153,6 +181,7 @@ function monthsBetween(from: string, to: string): string[] {
 function errorMessage(error: unknown, fallback: string) {
 	if (error instanceof EmptyDocumentError) return error.message;
 	if (error instanceof ApiError) return error.message;
+	if (error instanceof Error && error.message.trim()) return error.message;
 	return fallback;
 }
 
@@ -178,6 +207,10 @@ function LocationGetAllDocumentsPage({
 		bank_statement: true,
 		epf_ecr: true,
 		esic: true,
+		payment_confirmation_receipt: true,
+		pf_provisional_challan: true,
+		esic_transaction_details: true,
+		esic_transaction_details_2: true,
 	});
 	const [isDownloading, setIsDownloading] = useState(false);
 	const [isDownloadingClone, setIsDownloadingClone] = useState(false);
@@ -211,9 +244,24 @@ function LocationGetAllDocumentsPage({
 					bank_statement: false,
 					epf_ecr: false,
 					esic: false,
+					payment_confirmation_receipt: false,
+					pf_provisional_challan: false,
+					esic_transaction_details: false,
+					esic_transaction_details_2: false,
 				};
 				for (const row of result.documents) {
 					ready[row.docType] = true;
+				}
+				// Global docs are stored as month sources (not per-location splits).
+				for (const row of result.sources) {
+					if (
+						row.docType === 'payment_confirmation_receipt'
+						|| row.docType === 'pf_provisional_challan'
+						|| row.docType === 'esic_transaction_details'
+						|| row.docType === 'esic_transaction_details_2'
+					) {
+						ready[row.docType] = true;
+					}
 				}
 				const cloneCount = bankTx?.summary.exactMatch || 0;
 				if (cloneCount > 0) ready.bank_statement = true;
@@ -538,7 +586,15 @@ function LocationGetAllDocumentsPage({
 						{DOCUMENTS.map((doc, index) => {
 							const isOn = enabled[doc.key];
 							const statutoryKey: StatutoryDocType | null =
-								doc.key === 'bank_statement' || doc.key === 'epf_ecr' || doc.key === 'esic' ? doc.key : null;
+								doc.key === 'bank_statement'
+								|| doc.key === 'epf_ecr'
+								|| doc.key === 'esic'
+								|| doc.key === 'payment_confirmation_receipt'
+								|| doc.key === 'pf_provisional_challan'
+								|| doc.key === 'esic_transaction_details'
+								|| doc.key === 'esic_transaction_details_2'
+									? doc.key
+									: null;
 							const isStatutory = statutoryKey !== null;
 							const ready = statutoryKey ? statutoryReady[statutoryKey] : undefined;
 							return (

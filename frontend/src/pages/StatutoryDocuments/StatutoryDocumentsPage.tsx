@@ -63,6 +63,20 @@ import { downloadBlob } from '../../utils/pdfOutput';
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MONTH_STORAGE_KEY = 'statutory-pdfs-month';
+const STATUTORY_UPLOAD_STAGES = [
+	'Uploading PDF…',
+	'Saving to Cloudinary…',
+	'Reading pages…',
+	'Matching locations…',
+	'Almost done…',
+] as const;
+const GLOBAL_UPLOAD_STAGES = [
+	'Uploading PDF…',
+	'Saving to Cloudinary…',
+	'Reading pages…',
+	'Attaching for every location…',
+	'Almost done…',
+] as const;
 const UPLOAD_ACCEPT = [
 	'.pdf',
 	'.xlsx',
@@ -115,6 +129,8 @@ type DocConfig = {
 	matchHint: string;
 	icon: ReactNode;
 	needsPassword?: boolean;
+	/** Same file for every location — no employee page split. */
+	isGlobal?: boolean;
 };
 
 const DOC_CONFIGS: DocConfig[] = [
@@ -142,6 +158,42 @@ const DOC_CONFIGS: DocConfig[] = [
 		description: 'ESIC contribution files for the selected month.',
 		matchHint: 'PDF pages match ESIC IP numbers',
 		icon: <FileIcon boxSize={4} />,
+	},
+	{
+		key: 'payment_confirmation_receipt',
+		title: 'Payment confirmation receipt',
+		shortTitle: 'Receipt',
+		description: 'Monthly payment confirmation receipt — same PDF for every location.',
+		matchHint: 'Global · included in all location Get all documents',
+		icon: <WalletIcon boxSize={4} />,
+		isGlobal: true,
+	},
+	{
+		key: 'pf_provisional_challan',
+		title: 'PF Provisional Challan',
+		shortTitle: 'PF Challan',
+		description: 'Monthly PF provisional challan — same PDF for every location.',
+		matchHint: 'Global · included in all location Get all documents',
+		icon: <FolderIcon boxSize={4} />,
+		isGlobal: true,
+	},
+	{
+		key: 'esic_transaction_details',
+		title: 'ESIC Transaction Details',
+		shortTitle: 'ESIC Txn',
+		description: 'Monthly ESIC transaction details — same PDF for every location.',
+		matchHint: 'Global · included in all location Get all documents',
+		icon: <FileIcon boxSize={4} />,
+		isGlobal: true,
+	},
+	{
+		key: 'esic_transaction_details_2',
+		title: 'ESIC Transaction Details 2',
+		shortTitle: 'ESIC Txn 2',
+		description: 'Second monthly ESIC transaction details PDF — same for every location.',
+		matchHint: 'Global · included in all location Get all documents',
+		icon: <FileIcon boxSize={4} />,
+		isGlobal: true,
 	},
 ];
 
@@ -280,6 +332,7 @@ function DocTypeSection({
 	const toast = useToast();
 	const [password, setPassword] = useState('');
 	const [isUploading, setIsUploading] = useState(false);
+	const [uploadingFiles, setUploadingFiles] = useState<File[]>([]);
 	const [busyId, setBusyId] = useState('');
 	const [pendingDelete, setPendingDelete] = useState<StatutorySourceUpload | null>(null);
 	const [isDeleting, setIsDeleting] = useState(false);
@@ -304,6 +357,7 @@ function DocTypeSection({
 			toast({ title: 'Choose a payroll month first.', status: 'warning', position: 'top' });
 			return;
 		}
+		setUploadingFiles(nextFiles);
 		setIsUploading(true);
 		try {
 			const result = await distributeStatutoryDocuments({
@@ -316,7 +370,9 @@ function DocTypeSection({
 			toast({
 				title: `${nextFiles.length} file${nextFiles.length === 1 ? '' : 's'} uploaded`,
 				description: result.warning
-					|| `${result.sources.length} saved · ${result.locationCount} location${result.locationCount === 1 ? '' : 's'} updated`,
+					|| (config.isGlobal
+						? `${result.sources.length} saved · same PDF for every location`
+						: `${result.sources.length} saved · ${result.locationCount} location${result.locationCount === 1 ? '' : 's'} updated`),
 				status: result.warning ? 'warning' : 'success',
 				position: 'top',
 				duration: result.warning ? 7000 : 4000,
@@ -325,6 +381,7 @@ function DocTypeSection({
 			toast({ title: errorMessage(error, 'Unable to upload to Cloudinary.'), status: 'error', position: 'top' });
 		} finally {
 			setIsUploading(false);
+			setUploadingFiles([]);
 		}
 	}
 
@@ -554,12 +611,18 @@ function DocTypeSection({
 						<Text mt={0.5} fontWeight="700" color="slate.900">{isLoading ? '…' : sources.length}</Text>
 					</Box>
 					<Box minW="100px">
-						<SectionLabel>Locations</SectionLabel>
-						<Text mt={0.5} fontWeight="700" color="slate.900">{attachedRows.length}</Text>
+						<SectionLabel>{config.isGlobal ? 'Coverage' : 'Locations'}</SectionLabel>
+						<Text mt={0.5} fontWeight="700" color="slate.900">
+							{config.isGlobal ? 'All locations' : attachedRows.length}
+						</Text>
 					</Box>
 					<Box minW="100px">
 						<SectionLabel>Pages</SectionLabel>
-						<Text mt={0.5} fontWeight="700" color="slate.900">{attachedPages}</Text>
+						<Text mt={0.5} fontWeight="700" color="slate.900">
+							{config.isGlobal
+								? sources.reduce((sum, row) => sum + (row.pageCount || 0), 0)
+								: attachedPages}
+						</Text>
 					</Box>
 					<Box minW="160px" flex="1">
 						<SectionLabel>Retention</SectionLabel>
@@ -576,16 +639,20 @@ function DocTypeSection({
 					>
 						<SectionLabel>Upload</SectionLabel>
 						<Text mt={1} mb={3} fontSize="sm" color="slate.500">
-							Drop or choose files — upload starts automatically.
+							{isUploading
+								? 'Please wait — files are uploading and being processed.'
+								: 'Drop or choose files — upload starts automatically.'}
 						</Text>
 						<FileDropzone
 							multiple
 							accept={UPLOAD_ACCEPT}
-							files={[]}
+							files={isUploading ? uploadingFiles : []}
 							onFilesChange={(next) => { void uploadFiles(next); }}
-							isDisabled={isUploading}
+							isUploading={isUploading}
+							uploadingTitle={`Uploading ${config.title}`}
+							uploadingStages={config.isGlobal ? GLOBAL_UPLOAD_STAGES : STATUTORY_UPLOAD_STAGES}
 							label={`Upload ${config.title}`}
-							hint={isUploading ? 'Uploading to Cloudinary…' : UPLOAD_HINT}
+							hint={UPLOAD_HINT}
 						/>
 					</Box>
 
@@ -710,7 +777,17 @@ function DocTypeSection({
 					</Box>
 				</SimpleGrid>
 
-				{config.key !== 'bank_statement' ? (
+				{config.isGlobal ? (
+					<Box px={{ base: 4, md: 5 }} py={4} borderTop="1px solid" borderColor="slate.100" bg="slate.50">
+						<Text fontSize="sm" fontWeight="700" color="slate.900">
+							Global for every location
+						</Text>
+						<Text mt={1} fontSize="sm" color="slate.600">
+							This receipt is not split by employees. When any location downloads or prints Get all documents,
+							the same monthly PDF is included in the pack.
+						</Text>
+					</Box>
+				) : config.key !== 'bank_statement' ? (
 					<Box>
 						<Flex
 							px={{ base: 4, md: 5 }}
@@ -1142,29 +1219,33 @@ function StatutoryDocumentsPage() {
 			art: <CalendarArt />,
 		},
 		{
-			label: 'Locations ready',
-			value: isLoading ? null : tableRows.length,
-			helper: activeConfig?.title || 'This document',
+			label: activeConfig?.isGlobal ? 'Coverage' : 'Locations ready',
+			value: isLoading ? null : (activeConfig?.isGlobal ? 'All' : tableRows.length),
+			helper: activeConfig?.isGlobal ? 'Same PDF every location' : (activeConfig?.title || 'This document'),
 			color: 'blue.500',
 			icon: <PeopleIcon boxSize={5} />,
 			art: <PeopleArt palette="brand" />,
 		},
 		{
 			label: 'Pages attached',
-			value: isLoading ? null : tableRows.reduce((sum, row) => sum + row.pageCount, 0),
+			value: isLoading
+				? null
+				: (activeConfig?.isGlobal
+					? activeSources.reduce((sum, row) => sum + (row.pageCount || 0), 0)
+					: tableRows.reduce((sum, row) => sum + row.pageCount, 0)),
 			helper: 'For Get all documents',
 			color: 'green.500',
 			icon: <WalletIcon boxSize={5} />,
 			art: <WalletArt />,
 		},
-	]), [activeConfig?.shortTitle, activeConfig?.title, activeSources.length, isLoading, month, tableRows]);
+	]), [activeConfig?.isGlobal, activeConfig?.shortTitle, activeConfig?.title, activeSources, isLoading, month, tableRows]);
 
 	return (
 		<Stack spacing={5}>
 			<PageHeader
 				eyebrow="Documents"
 				title="Statutory PDFs"
-				description="Bank, ECR, and ESIC uploads for one payroll month — matching PDF pages feed location Get all documents."
+				description="Bank, ECR, ESIC, payment receipt, PF challan, and ESIC transaction details for one payroll month — feeds location Get all documents."
 			/>
 
 			<FilterBar>

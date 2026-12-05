@@ -1,6 +1,14 @@
 const mongoose = require('mongoose');
 
-const DOC_TYPES = ['bank_statement', 'epf_ecr', 'esic'];
+const DOC_TYPES = [
+	'bank_statement',
+	'epf_ecr',
+	'esic',
+	'payment_confirmation_receipt',
+	'pf_provisional_challan',
+	'esic_transaction_details',
+	'esic_transaction_details_2',
+];
 
 const statutorySourceUploadSchema = new mongoose.Schema(
   {

@@ -30,7 +30,11 @@ export type PackDocumentKey =
 	| 'wage_register'
 	| 'bank_statement'
 	| 'epf_ecr'
-	| 'esic';
+	| 'esic'
+	| 'payment_confirmation_receipt'
+	| 'pf_provisional_challan'
+	| 'esic_transaction_details'
+	| 'esic_transaction_details_2';
 
 export type PackStepStatus = 'pending' | 'processing' | 'done' | 'skipped';
 
@@ -260,6 +264,18 @@ const builders: Record<PackDocumentKey, PackBuilder> = {
 	esic: (organizationId, locationId, month) => (
 		statutoryBlob(organizationId, locationId, month, 'esic', 'ESIC statement')
 	),
+	payment_confirmation_receipt: (organizationId, locationId, month) => (
+		statutoryBlob(organizationId, locationId, month, 'payment_confirmation_receipt', 'payment confirmation receipt')
+	),
+	pf_provisional_challan: (organizationId, locationId, month) => (
+		statutoryBlob(organizationId, locationId, month, 'pf_provisional_challan', 'PF provisional challan')
+	),
+	esic_transaction_details: (organizationId, locationId, month) => (
+		statutoryBlob(organizationId, locationId, month, 'esic_transaction_details', 'ESIC transaction details')
+	),
+	esic_transaction_details_2: (organizationId, locationId, month) => (
+		statutoryBlob(organizationId, locationId, month, 'esic_transaction_details_2', 'ESIC transaction details 2')
+	),
 };
 
 const LABELS: Record<PackDocumentKey, string> = {
@@ -271,6 +287,10 @@ const LABELS: Record<PackDocumentKey, string> = {
 	bank_statement: 'Bank statement',
 	epf_ecr: 'EPF ECR',
 	esic: 'ESIC statement',
+	payment_confirmation_receipt: 'Payment confirmation receipt',
+	pf_provisional_challan: 'PF Provisional Challan',
+	esic_transaction_details: 'ESIC Transaction Details',
+	esic_transaction_details_2: 'ESIC Transaction Details 2',
 };
 
 /** Builds selected location PDFs and merges them into one PDF for download or direct print. */
@@ -300,11 +320,18 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 			try {
 				const blob = await builders[key](organizationId, locationId, month, context);
 				const bytes = new Uint8Array(await blob.arrayBuffer());
-				// Bank statement pages are image-heavy; skip metadata work while merging.
-				const source = await PDFDocument.load(bytes, {
-					ignoreEncryption: true,
-					updateMetadata: false,
-				});
+				let source;
+				try {
+					// Bank statement pages are image-heavy; skip metadata work while merging.
+					source = await PDFDocument.load(bytes, {
+						ignoreEncryption: true,
+						updateMetadata: false,
+					});
+				} catch (parseError) {
+					// One bad upload (image/corrupt PDF) must not abort the whole pack.
+					const reason = parseError instanceof Error ? parseError.message : 'unreadable PDF';
+					throw new EmptyDocumentError(`Could not merge ${LABELS[key]} (${reason}).`);
+				}
 				const pages = await merged.copyPages(source, source.getPageIndices());
 				pages.forEach((page) => merged.addPage(page));
 				downloaded += 1;

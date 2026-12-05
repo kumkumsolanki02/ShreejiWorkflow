@@ -1,10 +1,17 @@
 import { Box, Button, Flex, HStack, Icon, Stack, Text, VisuallyHiddenInput } from '@chakra-ui/react';
 import { useRef, useState, type DragEvent } from 'react';
+import FileUploadAnimation from './FileUploadAnimation';
 import { FileIcon, UploadIcon } from './icons';
 
 type FileDropzoneBase = {
 	accept: string;
 	isDisabled?: boolean;
+	/** Shows the shared upload animation instead of the dropzone. */
+	isUploading?: boolean;
+	/** Title shown inside the upload animation. */
+	uploadingTitle?: string;
+	/** Stage labels cycled during upload animation. */
+	uploadingStages?: readonly string[];
 	label: string;
 	hint?: string;
 	details?: string;
@@ -89,6 +96,9 @@ function FileDropzone(props: FileDropzoneProps) {
 	const {
 		accept,
 		isDisabled = false,
+		isUploading = false,
+		uploadingTitle,
+		uploadingStages,
 		label,
 		hint,
 		details,
@@ -99,9 +109,10 @@ function FileDropzone(props: FileDropzoneProps) {
 	const [rejected, setRejected] = useState('');
 	const formats = accept.split(',').map((type) => type.trim().replace(/^\./, '').toUpperCase()).join(', ');
 	const selectedFiles = multiple ? props.files : (props.file ? [props.file] : []);
+	const locked = isDisabled || isUploading;
 
 	function openPicker() {
-		if (!isDisabled) inputRef.current?.click();
+		if (!locked) inputRef.current?.click();
 	}
 
 	function applyFiles(list: File[]) {
@@ -121,8 +132,18 @@ function FileDropzone(props: FileDropzoneProps) {
 	function handleDrop(event: DragEvent<HTMLDivElement>) {
 		event.preventDefault();
 		setIsDragging(false);
-		if (isDisabled) return;
+		if (locked) return;
 		applyFiles(Array.from(event.dataTransfer.files || []));
+	}
+
+	if (isUploading) {
+		return (
+			<FileUploadAnimation
+				files={selectedFiles}
+				title={uploadingTitle || label || 'Uploading'}
+				stages={uploadingStages}
+			/>
+		);
 	}
 
 	return (
@@ -133,7 +154,7 @@ function FileDropzone(props: FileDropzoneProps) {
 				aria-label={label}
 				accept={accept}
 				multiple={multiple}
-				disabled={isDisabled}
+				disabled={locked}
 				onChange={(event) => {
 					applyFiles(Array.from(event.target.files || []));
 					event.target.value = '';
@@ -146,7 +167,7 @@ function FileDropzone(props: FileDropzoneProps) {
 							key={`${file.name}-${file.size}-${index}`}
 							name={file.name}
 							meta={`${formatSize(file.size)}${details ? ` · ${details}` : ''}`}
-							isDisabled={isDisabled}
+							isDisabled={locked}
 							onReplace={multiple && selectedFiles.length > 1 ? undefined : openPicker}
 							onRemove={multiple
 								? () => props.onFilesChange?.(selectedFiles.filter((_, i) => i !== index))
@@ -155,10 +176,10 @@ function FileDropzone(props: FileDropzoneProps) {
 					))}
 					{multiple ? (
 						<HStack>
-							<Button size="sm" variant="outline" bg="white" borderColor="slate.200" isDisabled={isDisabled} onClick={openPicker}>
+							<Button size="sm" variant="outline" bg="white" borderColor="slate.200" isDisabled={locked} onClick={openPicker}>
 								Add / replace
 							</Button>
-							<Button size="sm" variant="ghost" colorScheme="red" isDisabled={isDisabled} onClick={() => props.onFilesChange?.([])}>
+							<Button size="sm" variant="ghost" colorScheme="red" isDisabled={locked} onClick={() => props.onFilesChange?.([])}>
 								Clear all
 							</Button>
 						</HStack>
@@ -167,9 +188,9 @@ function FileDropzone(props: FileDropzoneProps) {
 			) : (
 				<Flex
 					role="button"
-					tabIndex={isDisabled ? -1 : 0}
+					tabIndex={locked ? -1 : 0}
 					aria-label={label}
-					aria-disabled={isDisabled}
+					aria-disabled={locked}
 					direction="column"
 					align="center"
 					justify="center"
@@ -181,10 +202,10 @@ function FileDropzone(props: FileDropzoneProps) {
 					border="2px dashed"
 					borderColor={isDragging ? 'brand.500' : 'slate.200'}
 					bg={isDragging ? 'brand.50' : 'white'}
-					cursor={isDisabled ? 'not-allowed' : 'pointer'}
-					opacity={isDisabled ? 0.6 : 1}
+					cursor={locked ? 'not-allowed' : 'pointer'}
+					opacity={locked ? 0.6 : 1}
 					transition="border-color 0.15s, background-color 0.15s"
-					_hover={isDisabled ? undefined : { borderColor: 'brand.500', bg: 'slate.50' }}
+					_hover={locked ? undefined : { borderColor: 'brand.500', bg: 'slate.50' }}
 					_focusVisible={{ outline: 'none', borderColor: 'brand.500', boxShadow: '0 0 0 3px rgba(79, 70, 229, 0.25)' }}
 					onClick={openPicker}
 					onKeyDown={(event) => {
@@ -195,7 +216,7 @@ function FileDropzone(props: FileDropzoneProps) {
 					}}
 					onDragOver={(event) => {
 						event.preventDefault();
-						if (!isDisabled) setIsDragging(true);
+						if (!locked) setIsDragging(true);
 					}}
 					onDragLeave={() => setIsDragging(false)}
 					onDrop={handleDrop}
