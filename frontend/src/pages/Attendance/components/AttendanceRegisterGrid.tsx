@@ -32,6 +32,7 @@ import {
 } from '../../../components/ui';
 import { ApiError } from '../../../services/api';
 import {
+  bulkMarkAttendance,
   getAttendanceRegister,
   markAttendance,
   type AttendanceRegister,
@@ -54,7 +55,7 @@ const DEFAULT_PAGE_SIZE = 20;
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 const CELL_SIZE = '30px';
 const STICKY_SERIAL_WIDTH = 52;
-const STICKY_NAME_WIDTH = 210;
+const STICKY_NAME_WIDTH = 248;
 
 function currentLocalDate() {
   const date = new Date();
@@ -106,7 +107,9 @@ type RegisterRowProps = {
   isEditing: boolean;
   editBrush: EditBrush;
   savingDays: string;
+  isFillingRow: boolean;
   onToggle: (employeeId: string, dayIndex: number, currentMark: AttendanceRegisterMark) => void;
+  onFillRow: (row: AttendanceRegisterRow) => void;
 };
 
 const RegisterRow = memo(function RegisterRow({
@@ -117,7 +120,9 @@ const RegisterRow = memo(function RegisterRow({
   isEditing,
   editBrush,
   savingDays,
+  isFillingRow,
   onToggle,
+  onFillRow,
 }: RegisterRowProps) {
   const countOf = (mark: AttendanceRegisterMark) => row.days.filter((value) => value === mark).length;
   const absent = countOf('A');
@@ -134,13 +139,35 @@ const RegisterRow = memo(function RegisterRow({
         {row.serial}
       </Box>
       <Box as="td" {...stickyCell(STICKY_SERIAL_WIDTH, STICKY_NAME_WIDTH)} px={3} py={1.5} borderBottom="1px solid" borderRight="1px solid" borderColor="slate.100">
-        <Text fontWeight="700" color="slate.900" fontSize="xs" textTransform="uppercase" noOfLines={1} title={row.name}>{row.name}</Text>
-        {row.parentName ? <Text fontSize="10px" color="slate.400" noOfLines={1}>S/o {row.parentName}</Text> : null}
-        {row.employeeStatus === 'disabled' ? (
-          <Text fontSize="10px" color="red.500" noOfLines={1}>
-            {row.disabledOn ? `Blocked from ${row.disabledOn}` : 'Blocked'}
-          </Text>
-        ) : null}
+        <Flex align="center" justify="space-between" gap={2}>
+          <Box minW={0}>
+            <Text fontWeight="700" color="slate.900" fontSize="xs" textTransform="uppercase" noOfLines={1} title={row.name}>{row.name}</Text>
+            {row.parentName ? <Text fontSize="10px" color="slate.400" noOfLines={1}>S/o {row.parentName}</Text> : null}
+            {row.employeeStatus === 'disabled' ? (
+              <Text fontSize="10px" color="red.500" noOfLines={1}>
+                {row.disabledOn ? `Blocked from ${row.disabledOn}` : 'Blocked'}
+              </Text>
+            ) : null}
+          </Box>
+          {isEditing ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              color="brand.600"
+              px={2}
+              h="24px"
+              fontSize="11px"
+              fontWeight="600"
+              flexShrink={0}
+              isLoading={isFillingRow}
+              loadingText="…"
+              aria-label={`Fill row for ${row.name}`}
+              onClick={() => onFillRow(row)}
+            >
+              Fill row
+            </Button>
+          ) : null}
+        </Flex>
       </Box>
       <Box as="td" px={3} py={1.5} fontSize="xs" color="slate.500" borderBottom="1px solid" borderColor="slate.100" whiteSpace="nowrap">
         {row.skillCategory || '—'}
@@ -234,6 +261,8 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [savingCells, setSavingCells] = useState<Set<string>>(() => new Set());
+  const [fillingRows, setFillingRows] = useState<Set<string>>(() => new Set());
+  const [fillRowStatus, setFillRowStatus] = useState<AttendanceStatus>('present');
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<'pdf' | 'excel' | 'print' | null>(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -353,6 +382,80 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
   toggleCellRef.current = toggleCell;
   const handleToggle = useCallback((employeeId: string, dayIndex: number, currentMark: AttendanceRegisterMark) => {
     void toggleCellRef.current(employeeId, dayIndex, currentMark);
+  }, []);
+
+  async function fillEmployeeRow(row: AttendanceRegisterRow) {
+    const status = fillRowStatus;
+    if (fillingRows.has(row.employeeId)) return;
+    const nextMark = ATTENDANCE_STATUS_META[status].code;
+    const targets: { dayIndex: number; previousMark: AttendanceRegisterMark }[] = [];
+
+    for (let dayIndex = 0; dayIndex < row.days.length; dayIndex += 1) {
+      if (dayHeaders[dayIndex]?.isSunday) continue;
+      if (dayIndex >= lastEditableDay) continue;
+      const dateStr = dayDate(month, dayIndex + 1);
+      const isBlocked = row.employeeStatus === 'disabled' && (!row.disabledOn || dateStr >= row.disabledOn);
+      if (isBlocked) continue;
+      if (row.days[dayIndex] === nextMark) continue;
+      targets.push({ dayIndex, previousMark: row.days[dayIndex] });
+    }
+
+    if (targets.length === 0) {
+      toast({
+        title: `All editable days for ${row.name} are already ${ATTENDANCE_STATUS_META[status].label}.`,
+        status: 'info',
+        position: 'top',
+      });
+      return;
+    }
+
+    setFillingRows((current) => new Set(current).add(row.employeeId));
+    for (const { dayIndex, previousMark } of targets) {
+      setRowMark(row.employeeId, dayIndex, nextMark, previousMark);
+    }
+
+    try {
+      const result = await bulkMarkAttendance({
+        organizationId,
+        locationId,
+        entries: targets.map(({ dayIndex }) => ({
+          employeeId: row.employeeId,
+          date: dayDate(month, dayIndex + 1),
+          status,
+          replace: true,
+        })),
+      });
+
+      if (result.skippedOverLimit || result.skippedBlocked) {
+        setRefreshToken((current) => current + 1);
+      }
+
+      toast({
+        title: `Filled ${result.saved} day${result.saved === 1 ? '' : 's'} as ${ATTENDANCE_STATUS_META[status].label} for ${row.name}`,
+        description: result.skippedOverLimit
+          ? `${result.skippedOverLimit} day${result.skippedOverLimit === 1 ? '' : 's'} left blank (26 paid-day monthly limit).`
+          : undefined,
+        status: 'success',
+        position: 'top',
+      });
+    } catch (error) {
+      for (const { dayIndex, previousMark } of targets) {
+        setRowMark(row.employeeId, dayIndex, previousMark, nextMark);
+      }
+      toast({ title: errorMessage(error, 'Unable to fill row attendance.'), status: 'error', position: 'top' });
+    } finally {
+      setFillingRows((current) => {
+        const next = new Set(current);
+        next.delete(row.employeeId);
+        return next;
+      });
+    }
+  }
+
+  const fillEmployeeRowRef = useRef(fillEmployeeRow);
+  fillEmployeeRowRef.current = fillEmployeeRow;
+  const handleFillRow = useCallback((row: AttendanceRegisterRow) => {
+    void fillEmployeeRowRef.current(row);
   }, []);
 
   const savingDaysByEmployee = useMemo(() => {
@@ -519,21 +622,37 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
                 : readOnly ? 'View only' : 'Click "Edit attendance" to make changes'}
             </Text>
             {isEditing ? (
-              <Select
-                aria-label="Status applied when clicking a day"
-                size="sm"
-                w="auto"
-                fontSize="xs"
-                borderRadius="md"
-                bg="white"
-                value={editBrush}
-                onChange={(event) => setEditBrush(event.target.value as 'toggle' | AttendanceStatus)}
-              >
-                <option value="toggle">Click toggles Present / Absent</option>
-                {ATTENDANCE_STATUS_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>{`Click sets ${option.label}`}</option>
-                ))}
-              </Select>
+              <HStack spacing={2} flexWrap="wrap">
+                <Select
+                  aria-label="Status applied when clicking a day"
+                  size="sm"
+                  w="auto"
+                  fontSize="xs"
+                  borderRadius="md"
+                  bg="white"
+                  value={editBrush}
+                  onChange={(event) => setEditBrush(event.target.value as 'toggle' | AttendanceStatus)}
+                >
+                  <option value="toggle">Click toggles Present / Absent</option>
+                  {ATTENDANCE_STATUS_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{`Click sets ${option.label}`}</option>
+                  ))}
+                </Select>
+                <Select
+                  aria-label="Status applied when clicking Fill row"
+                  size="sm"
+                  w="auto"
+                  fontSize="xs"
+                  borderRadius="md"
+                  bg="white"
+                  value={fillRowStatus}
+                  onChange={(event) => setFillRowStatus(event.target.value as AttendanceStatus)}
+                >
+                  {ATTENDANCE_STATUS_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{`Fill row: ${option.label}`}</option>
+                  ))}
+                </Select>
+              </HStack>
             ) : null}
           </HStack>
           <HStack spacing={3} flexWrap="wrap">
@@ -624,7 +743,9 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
                     isEditing={isEditing}
                     editBrush={editBrush}
                     savingDays={savingDaysByEmployee.get(row.employeeId)?.join(',') || ''}
+                    isFillingRow={fillingRows.has(row.employeeId)}
                     onToggle={handleToggle}
+                    onFillRow={handleFillRow}
                   />
                 ))}
               </Box>

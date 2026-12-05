@@ -1,5 +1,7 @@
 import type { DataValidation } from 'exceljs';
+import { listOrganizationLocations } from '../../../services/locationService';
 import { listMasterData } from '../../../services/masterDataService';
+import { listOrganizations } from '../../../services/organizationService';
 import { addRowsSheet, createWorkbook, downloadWorkbook } from '../../../utils/excelOutput';
 
 type TemplateColumn = {
@@ -21,7 +23,9 @@ const FILL_ROWS = 500;
 // Header text is matched by backend/src/services/employeeImportService.js ("*" and "(...)" are ignored).
 const COLUMNS: TemplateColumn[] = [
   { header: 'Name of employee *', width: 26, required: true, help: 'Full name of the employee.', example: 'Ramesh Kumar' },
-  { header: 'Email', width: 28, help: 'Optional. If filled, must be unique for each employee in the same organization.', example: 'ramesh.kumar@gmail.com' },
+  { header: 'Organization', width: 28, list: 'organization', help: 'Optional. Pick from the dropdown to automatically assign the employee to this organization on upload.', example: '' },
+  { header: 'Location', width: 32, list: 'location', help: 'Optional. Pick from the dropdown to automatically assign the employee to this location (and its organization) on upload.', example: '' },
+  { header: 'Email', width: 28, help: 'Optional. If filled, must be unique for each employee in the same organization.', example: 'ramesh.kumar@example.com' },
   { header: 'Phone number', width: 18, text: true, help: 'At least 7 digits. Country code is optional.', example: '+91 98765 43210' },
   { header: "Father's / Mother's name", width: 24, help: 'Shown on the attendance and wage registers.', example: 'Suresh Kumar' },
   { header: 'Date of birth (DD-MM-YYYY)', width: 18, text: true, help: 'Day-month-year, for example 15-08-1990.', example: '15-08-1990' },
@@ -56,7 +60,9 @@ const COLUMNS: TemplateColumn[] = [
 
 const SECOND_EXAMPLE: Record<string, string> = {
   'Name of employee *': 'Sunita Patel',
-  'Email *': 'sunita.patel@gmail.com',
+  'Organization': '',
+  'Location': '',
+  'Email': 'sunita.patel@example.com',
   'Phone number': '9876501234',
   "Father's / Mother's name": 'Mahesh Patel',
   'Date of birth (DD-MM-YYYY)': '22-03-1995',
@@ -92,8 +98,15 @@ const SECOND_EXAMPLE: Record<string, string> = {
 function exampleValue(column: TemplateColumn, raw: string, lists: Record<string, string[]>, choice: number) {
   const options = column.list ? lists[column.list] : undefined;
   let value = raw;
-  if (options && (column.list === 'designation' || column.list === 'employmentType' || column.list === 'skillCategory')) {
-    value = options.includes(raw) ? raw : options[Math.min(choice, options.length - 1)] || '';
+  if (
+    options &&
+    (column.list === 'organization' ||
+      column.list === 'location' ||
+      column.list === 'designation' ||
+      column.list === 'employmentType' ||
+      column.list === 'skillCategory')
+  ) {
+    value = raw && options.includes(raw) ? raw : options[Math.min(choice, options.length - 1)] || '';
   }
   if (column.number && value) return Number(value);
   return value;
@@ -108,8 +121,37 @@ function columnName(index: number) {
 }
 
 export async function downloadEmployeeImportTemplate() {
-  const [items, workbook] = await Promise.all([listMasterData({ status: 'active' }), createWorkbook()]);
+  const [items, orgResponse, workbook] = await Promise.all([
+    listMasterData({ status: 'active' }),
+    listOrganizations({ search: '', status: 'active', sort: 'name-asc', page: 1, limit: 200 }).catch(() => ({
+      organizations: [],
+    })),
+    createWorkbook(),
+  ]);
+  const organizations = orgResponse.organizations || [];
+  const organizationLabels = organizations
+    .map((org) => (org.organizationName || org.name || '').trim())
+    .filter(Boolean);
+
+  const locationBatches = await Promise.all(
+    organizations.map(async (org) => {
+      if (!org.id) return [] as string[];
+      const orgLabel = (org.organizationName || org.name || '').trim();
+      try {
+        const res = await listOrganizationLocations(org.id, { status: 'active', limit: 200 });
+        return (res.locations || []).map((loc) =>
+          orgLabel && organizations.length > 1 ? `${loc.name} (${orgLabel})` : loc.name,
+        );
+      } catch {
+        return [] as string[];
+      }
+    }),
+  );
+  const locationLabels = Array.from(new Set(locationBatches.flat().filter(Boolean)));
+
   const lists: Record<string, string[]> = {
+    organization: organizationLabels,
+    location: locationLabels,
     designation: items.filter((item) => item.type === 'designation').map((item) => item.name),
     employmentType: items.filter((item) => item.type === 'employmentType').map((item) => item.name),
     skillCategory: items.filter((item) => item.type === 'skillCategory').map((item) => item.name),
@@ -140,10 +182,11 @@ export async function downloadEmployeeImportTemplate() {
     [],
     ['1. Rows 2 and 3 of the "Employees" sheet (yellow, grey text) are EXAMPLES that show how to fill the sheet.'],
     ['   Ramesh Kumar and Sunita Patel have every column filled in, so you can see what goes in each one. Only the red (*) columns are required.'],
-    ['   Example rows use an @gmail.com email and are ignored on upload. You can keep them or delete them.'],
+    ['   Example rows use an @example.com email and are ignored on upload. You can keep them or delete them.'],
     ['2. Add your employees below the examples, one employee per row. Do not change or move the header row.'],
     ['3. Columns with a red header (marked *) are required. All other columns can be left blank.'],
-    ['4. Use the dropdowns for Designation, Type of employment, Category of skill, Account status, Currency and Yes/No columns.'],
+    ['4. Pick Organization and Location from the dropdowns to automatically assign each employee to that organization and location on upload.'],
+    ['5. Use the dropdowns for Designation, Type of employment, Category of skill, Account status, Currency and Yes/No columns.'],
     ['5. Write dates as DD-MM-YYYY, for example 15-08-1990.'],
     ['6. Save the file, then go to Employees > Import from Excel and upload it.'],
     ['7. Rows with mistakes are skipped and listed with the reason. Fix only those rows and upload again. Rows already added will show "already exists".'],

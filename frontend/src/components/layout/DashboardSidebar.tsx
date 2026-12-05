@@ -65,6 +65,7 @@ const navigation: NavigationItem[] = [
   { label: 'Issue reports', icon: TicketIcon, section: 'Workspace' },
   { label: 'Payroll', icon: WalletIcon, roles: ['admin'], section: 'Administration' },
   { label: 'Bank invoice', icon: BankIcon, roles: ['admin'], section: 'Administration' },
+  { label: 'Statutory PDFs', icon: SheetIcon, roles: ['admin'], section: 'Administration' },
   { label: 'Settings', icon: SettingsIcon, roles: ['admin'], section: 'Administration' },
 ];
 

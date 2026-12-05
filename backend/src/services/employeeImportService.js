@@ -1,4 +1,6 @@
+const Location = require('../models/Location');
 const MasterData = require('../models/MasterData');
+const User = require('../models/User');
 const { httpError } = require('../utils/httpError');
 const { createEmployee } = require('./employeeService');
 
@@ -8,6 +10,8 @@ const MAX_ROWS = 500;
 // ("*" markers and "(...)" hints are ignored when matching).
 const COLUMNS = [
 	{ field: 'name', label: 'Name of employee' },
+	{ field: 'organization', label: 'Organization', kind: 'assignment' },
+	{ field: 'location', label: 'Location', kind: 'assignment' },
 	{ field: 'email', label: 'Email' },
 	{ field: 'phone', label: 'Phone number' },
 	{ field: 'parentName', label: "Father's / Mother's name" },
@@ -120,9 +124,6 @@ function readWorkbookRows(buffer) {
 		throw httpError(400, 'Could not find the "Name of employee" header. Use the downloaded employee template.');
 	}
 	const columns = matrix[headerIndex].map((cell) => COLUMN_BY_KEY.get(headerKey(cell)) || null);
-	if (!columns.some((column) => column?.field === 'email')) {
-		throw httpError(400, 'Could not find the "Email" header. Use the downloaded employee template.');
-	}
 
 	const rows = [];
 	matrix.slice(headerIndex + 1).forEach((cells, offset) => {
@@ -137,9 +138,104 @@ function readWorkbookRows(buffer) {
 	return rows;
 }
 
+function normalizeLookupKey(value) {
+	return cellString(value).replace(/\s+/g, ' ').toLowerCase();
+}
+
+function buildAssignmentLookups(organizations, locations) {
+	const orgByKey = new Map();
+	const orgNameById = new Map();
+	for (const org of organizations) {
+		const id = String(org._id);
+		const displayName = cellString(org.organizationName || org.name);
+		orgNameById.set(id, displayName);
+		[org.organizationName, org.name, org.email, id].forEach((candidate) => {
+			const key = normalizeLookupKey(candidate);
+			if (key && !orgByKey.has(key)) orgByKey.set(key, id);
+		});
+	}
+
+	const locationsByOrg = new Map();
+	const allLocations = [];
+	for (const loc of locations) {
+		const id = String(loc._id);
+		const orgId = String(loc.organizationId);
+		const orgName = orgNameById.get(orgId) || '';
+		const entry = {
+			id,
+			organizationId: orgId,
+			orgName,
+			name: cellString(loc.name),
+			workName: cellString(loc.workName),
+			designation: cellString(loc.designation),
+			keys: new Set(
+				[
+					loc.name,
+					loc.workName,
+					orgName ? `${loc.name} (${orgName})` : '',
+					orgName ? `${loc.name} - ${orgName}` : '',
+					loc.workName ? `${loc.name} - ${loc.workName}` : '',
+					id,
+				]
+					.map(normalizeLookupKey)
+					.filter(Boolean),
+			),
+		};
+		if (!locationsByOrg.has(orgId)) locationsByOrg.set(orgId, []);
+		locationsByOrg.get(orgId).push(entry);
+		allLocations.push(entry);
+	}
+
+	return { orgByKey, locationsByOrg, allLocations };
+}
+
+function resolveRowAssignment(values, defaultOrganizationId, lookups) {
+	const orgText = cellString(values.organization);
+	const locText = cellString(values.location);
+	const orgKey = normalizeLookupKey(orgText);
+	const locKey = normalizeLookupKey(locText);
+
+	let organizationId = defaultOrganizationId || undefined;
+	if (orgKey) {
+		const matchedOrgId = lookups.orgByKey.get(orgKey);
+		if (!matchedOrgId) {
+			throw httpError(400, `Organization "${orgText}" was not found. Pick an organization from the dropdown.`);
+		}
+		organizationId = matchedOrgId;
+	}
+
+	let locationEntry = null;
+	if (locKey) {
+		if (organizationId) {
+			const orgLocations = lookups.locationsByOrg.get(String(organizationId)) || [];
+			locationEntry = orgLocations.find((entry) => entry.keys.has(locKey)) || null;
+			if (!locationEntry) {
+				throw httpError(400, `Location "${locText}" was not found in the selected organization.`);
+			}
+		} else {
+			const matches = lookups.allLocations.filter((entry) => entry.keys.has(locKey));
+			if (matches.length === 1) {
+				locationEntry = matches[0];
+				organizationId = locationEntry.organizationId;
+			} else if (matches.length > 1) {
+				throw httpError(400, `Location "${locText}" exists in multiple organizations. Also fill the Organization column.`);
+			} else {
+				throw httpError(400, `Location "${locText}" was not found. Pick a location from the dropdown.`);
+			}
+		}
+	}
+
+	return {
+		organizationId,
+		locationId: locationEntry ? locationEntry.id : undefined,
+		locationDesignation: locationEntry ? locationEntry.designation : '',
+	};
+}
+
 function toEmployeeInput(values, employmentTypeCodes) {
 	const input = {};
 	for (const column of COLUMNS) {
+		if (column.kind === 'assignment') continue;
 		const raw = values[column.field];
 		if (column.kind === 'date') input[column.field] = parseDate(raw, column.label);
 		else if (column.kind === 'boolean') input[column.field] = parseBoolean(raw, column.label);
@@ -173,21 +269,38 @@ async function importEmployees(user, file, body = {}) {
 	}
 	if (rows.length > MAX_ROWS) throw httpError(400, `Upload at most ${MAX_ROWS} employees per file.`);
 
-	const employmentTypes = await MasterData.find({ type: 'employmentType' }).select('name code').lean();
+	const [employmentTypes, organizations, locations] = await Promise.all([
+		MasterData.find({ type: 'employmentType' }).select('name code').lean(),
+		User.find({ role: 'organization' }).select('_id organizationName name email').lean(),
+		Location.find({}).select('_id organizationId name workName designation status').lean(),
+	]);
 	const employmentTypeCodes = new Map();
 	for (const item of employmentTypes) {
 		employmentTypeCodes.set(item.code.toLowerCase(), item.code);
 		employmentTypeCodes.set(item.name.trim().toLowerCase(), item.code);
 	}
+	const assignmentLookups = buildAssignmentLookups(organizations, locations);
 
-	const organizationId = typeof body.organizationId === 'string' && body.organizationId ? body.organizationId : undefined;
+	const defaultOrganizationId = typeof body.organizationId === 'string' && body.organizationId ? body.organizationId : undefined;
 	const created = [];
 	const failed = [];
 	for (const { rowNumber, values } of rows) {
 		const name = cellString(values.name);
 		try {
 			const input = toEmployeeInput(values, employmentTypeCodes);
-			const employee = await createEmployee(user, { ...input, organizationId, timeZone: body.timeZone }, { allowManualPay: true });
+			const { organizationId, locationId, locationDesignation } = resolveRowAssignment(
+				values,
+				defaultOrganizationId,
+				assignmentLookups,
+			);
+			if (!input.designation && locationDesignation) {
+				input.designation = locationDesignation;
+			}
+			const employee = await createEmployee(
+				user,
+				{ ...input, organizationId, locationId, timeZone: body.timeZone },
+				{ allowManualPay: true },
+			);
 			created.push({ row: rowNumber, id: employee.id, name: employee.name });
 		} catch (error) {
 			failed.push({ row: rowNumber, name, message: rowErrorMessage(error) });

@@ -16,6 +16,7 @@ const masterDataRoutes = require('./routes/masterDataRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const organizationRoutes = require('./routes/organizationRoutes');
 const settingsRoutes = require('./routes/settingsRoutes');
+const statutoryDocumentRoutes = require('./routes/statutoryDocumentRoutes');
 const ticketRoutes = require('./routes/ticketRoutes');
 
 function resolveFrontendDist() {
@@ -65,7 +66,11 @@ function createApp() {
             styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
             fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
             imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
-            connectSrc: ["'self'"],
+            // PDF e-sign embeds fetch Cloudinary signature images (img-src alone is not enough).
+            connectSrc: ["'self'", 'https://res.cloudinary.com'],
+            frameSrc: ["'self'", 'blob:'],
+            objectSrc: ["'self'", 'blob:'],
+            mediaSrc: ["'self'", 'blob:'],
             frameAncestors: ["'none'"],
             upgradeInsecureRequests: process.env.NODE_ENV === 'production' ? [] : null,
           },
@@ -126,6 +131,7 @@ function createApp() {
   app.use('/api/organizations', locationRoutes);
   app.use('/api/organizations', organizationRoutes);
   app.use('/api/settings', settingsRoutes);
+  app.use('/api/statutory-documents', statutoryDocumentRoutes);
   app.use('/api/tickets', ticketRoutes);
   app.use('/api/assistant', assistantRoutes);
 
@@ -150,6 +156,9 @@ function createApp() {
       return next(error);
     }
     const statusCode = error.statusCode || (error.code === 11000 ? 409 : 500);
+    if (statusCode === 500 && process.env.NODE_ENV !== 'test') {
+      console.error('[API 500]', req.method, req.originalUrl, error);
+    }
     const message = error.code === 11000
       ? error.keyPattern?.email
         ? 'An account with this email already exists.'

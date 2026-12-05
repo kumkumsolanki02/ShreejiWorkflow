@@ -23,6 +23,7 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.11.0",
     "cors": "^2.8.6",
@@ -33,9 +34,12 @@
     "mongoose": "^9.11.1",
     "morgan": "^1.12.1",
     "multer": "^2.4.0",
+    "mupdf": "^1.28.6",
     "nodemailer": "^10.1.7",
     "nodemon": "^3.1.14",
+    "pdf-lib": "^1.17.1",
     "pdf-parse": "^1.1.1",
+    "pdfjs-dist": "^4.10.38",
     "sharp": "^0.35.5",
     "tesseract.js": "^5.1.1",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"

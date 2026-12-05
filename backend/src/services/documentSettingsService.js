@@ -121,6 +121,78 @@ const DOCUMENT_FIELDS = {
 		signatoryTitle: { label: 'Signatory title', max: 60, default: 'Proprietor / manager' },
 		signatureImage: { label: 'Signature / stamp image', max: 500, cloudinaryImage: true, default: '' },
 	},
+	coverLetter: {
+		companyName: { label: 'Company name', max: 120, required: true, default: 'M/S. SHREEJI CARETAKER COMPANY' },
+		registeredAddress: {
+			label: 'Registered address',
+			max: 300,
+			default: 'N-33, GOVIND NAGAR, R.H.B. COLONY, KANKROLI\nDistt :-Rajsamand , Pin :-313342 ( Rajasthan )',
+		},
+		landline: { label: 'Phone number', max: 40, default: '02952-297415' },
+		phone: { label: 'Mobile number', max: 40, default: '9784785808' },
+		email: { label: 'Company email', max: 120, email: true, default: 'shreejicaretaker2007@gmail.com' },
+		refPrefix: { label: 'Reference prefix', max: 80, required: true, default: 'SCC/' },
+		recipientTitle: { label: 'Recipient title (after To,)', max: 120, default: 'The Sr. General Manager' },
+		salutation: { label: 'Salutation', max: 40, default: 'Resp. Sir,' },
+		subjectTemplate: {
+			label: 'Subject template',
+			max: 400,
+			required: true,
+			default: 'Submitting {raOrdinal} R. A. Bill For {workTitle}',
+		},
+		introTemplate: {
+			label: 'Intro paragraph',
+			max: 600,
+			required: true,
+			default: 'The Invoice in Respect of {workTitle} for the Month of {month} is Submitting here with following document.',
+		},
+		enclosureList: {
+			label: 'Enclosed documents',
+			max: 800,
+			default: [
+				'(A) Invoice for Month of {month}',
+				'(B) Attendance Sheet for month of {month}',
+				'(C) Wages Sheet for Month of {month}',
+				'(D) E-Payment Statement of {month}',
+				'(E) EPF ECR Statement of Month of {month}',
+				'(F) ESIC ECR Statement of Month of {month}',
+			].join('\n'),
+		},
+		paymentRequest: { label: 'Payment request line', max: 200, default: 'You are Requested to make a Payment an earliest please' },
+		closing: { label: 'Closing', max: 60, default: 'Thanking You,' },
+		signatoryCompany: { label: 'Signatory company', max: 120, default: 'M/S. Shreeji Caretaker Co.' },
+		signatoryTitle: { label: 'Signatory title', max: 60, default: 'Proprietor / Manager' },
+		signatureImage: { label: 'Signature image', max: 500, cloudinaryImage: true, default: '' },
+		undertakingTitle: {
+			label: 'Undertaking title',
+			max: 200,
+			required: true,
+			default: 'UNDERTAKING REGARDING LABOUR PAYMENT STATUTORY REQUIREMENT TO BE FURNISHED BY CONTRACTOR.',
+		},
+		contractorName: {
+			label: 'Name of contractor',
+			max: 200,
+			required: true,
+			default: 'M/s. Shreeji Caretaker Company, Kankroli, Distt-Rajsamand ( Raj. )',
+		},
+		undertakingBody: {
+			label: 'Undertaking body',
+			max: 1200,
+			required: true,
+			default: 'This is Certify that we have made all labour payments for the Month of {month} As per Minimum wages of Central Govt. or State Govt. which is higher and fulfilled all statutory contractual requirement as per clause of Gem Contract and no other payment in this regard is pending from us. Further we confirm that all statutory requirement have been complied with by us and in case of any default is reported against us, we shall be solely responsible for the same.',
+		},
+		undertakingDeclaration: {
+			label: 'Undertaking declaration',
+			max: 300,
+			default: 'It is solemnly declare that the above information is correct to the best of my knowledge and belief.',
+		},
+		place: { label: 'Place', max: 80, default: 'Rajsamand' },
+		undertakingSignatory: {
+			label: 'Undertaking signatory lines',
+			max: 200,
+			default: 'For-Shreeji Caretaker Company\nSignature of Authorised Person',
+		},
+	},
 };
 
 const ROUTE_TYPES = {
@@ -129,6 +201,7 @@ const ROUTE_TYPES = {
 	'wage-register': 'wageRegister',
 	'bank-letter': 'bankLetter',
 	invoice: 'invoice',
+	'cover-letter': 'coverLetter',
 };
 
 function resolveType(type) {
