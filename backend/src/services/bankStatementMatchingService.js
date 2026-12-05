@@ -303,6 +303,27 @@ function beneficiaryMatchesAccountOwner(normBeneficiary, entry) {
 }
 
 /**
+ * PNB's text layer often attaches "(LOCALITY)CITY" to Branch Name while the printed
+ * layout shows that fragment on Bank Address. Re-align to the visual statement.
+ */
+function normalizePnbBranchFields(header) {
+  const next = { ...(header || {}) };
+  let branchName = String(next.branchName || '').replace(/\s+/g, ' ').trim();
+  let bankAddress = String(next.bankAddress || '').replace(/\s+/g, ' ').trim();
+  const split = /^([A-Za-z][A-Za-z .'-]*?)\s+(\([^)]+\).+)$/.exec(branchName);
+  if (split) {
+    branchName = split[1].trim();
+    const extra = split[2].trim();
+    if (extra && !bankAddress.includes(extra)) {
+      bankAddress = `${bankAddress} ${extra}`.replace(/\s+/g, ' ').trim();
+    }
+  }
+  next.branchName = branchName;
+  next.bankAddress = bankAddress;
+  return next;
+}
+
+/**
  * Parse account statement header metadata (Account Number, Branch Details, Customer Details,
  * Statement Period) from Page 1 of an uploaded bank statement PDF.
  */
@@ -315,12 +336,12 @@ function parseBankStatementHeader(page1Text) {
     return m?.[1] ? m[1].replace(/\s+/g, ' ').trim() : '';
   };
 
-  return {
+  return normalizePnbBranchFields({
     accountNumber: pick(/Account\s+Statement\s+for\s+Account\s+Number\s+([A-Z0-9]+)/i),
     branchName: pick(/Branch\s+Name\s*:\s*(.+?)(?=\s+Bank\s+Address\s*:|\s+IFSC\s+Code\s*:|$)/i),
     bankAddress: pick(/Bank\s+Address\s*:\s*(.+?)(?=\s+City\s*:|\s+Pin\s*:|\s+IFSC\s+Code\s*:|$)/i),
     branchCity: pick(/Bank\s+Address\s*:.*?City\s*:\s*([^:]*?)(?=\s*Pin\s*:|\s+IFSC\s+Code\s*:|$)/i),
-    branchPin: pick(/Bank\s+Address\s*:.*?Pin\s*:\s*(\d{5,8})/i),
+    branchPin: pick(/Bank\s+Address\s*:.*?Pin\s*:\s*(\d{5,8})/i) || pick(/\bPin\s*:\s*(\d{5,8})/i),
     branchIfsc: pick(/IFSC\s+Code\s*:\s*([A-Z]{4}0[A-Z0-9]{6})/i),
     accountName: pick(/Account\s+Name\s*:\s*(.+?)(?=\s+Customer\s+Address\s*:|\s+Nominee\s*:|$)/i),
     customerAddress: pick(/Customer\s+Address\s*:\s*(.+?)(?=\s+City\s*:|\s+Pin\s*:|\s+Nominee\s*:|$)/i),
@@ -328,7 +349,7 @@ function parseBankStatementHeader(page1Text) {
     customerPin: pick(/Customer\s+Address\s*:.*?Pin\s*:\s*(\d{5,8})/i),
     nominee: pick(/Nominee\s*:\s*(.+?)(?=\s+Statement\s+Period\s*:|\s+Txn\s+No\.|$)/i),
     statementPeriod: pick(/Statement\s+Period\s*:\s*(.+?)(?=\s+Txn\s+No\.|\s+S\d{5,}|\s+T\d{5,}|\s+U\d{5,}|$)/i),
-  };
+  });
 }
 
 function detectTransactionType(text) {
@@ -1338,6 +1359,7 @@ module.exports = {
   normalizeLocation,
   extractMaskedAccountLast4,
   parseBankStatementHeader,
+  normalizePnbBranchFields,
   parseBankTransactionText,
   buildBankEmployeeIndex,
   matchBankTransaction,

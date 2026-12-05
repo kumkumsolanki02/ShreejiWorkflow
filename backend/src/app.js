@@ -61,7 +61,8 @@ function createApp() {
             styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
             fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
             imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
-            connectSrc: ["'self'"],
+            // PDF e-sign embeds fetch Cloudinary signature images (img-src alone is not enough).
+            connectSrc: ["'self'", 'https://res.cloudinary.com'],
             frameSrc: ["'self'", 'blob:'],
             objectSrc: ["'self'", 'blob:'],
             mediaSrc: ["'self'", 'blob:'],

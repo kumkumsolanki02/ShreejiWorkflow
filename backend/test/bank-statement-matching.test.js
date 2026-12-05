@@ -687,7 +687,7 @@ test('21. Amount is the transaction amount, not the running balance printed on t
   assert.equal(parsed2.amount, 875);
 });
 
-test('20. Cloned Bank Statement PDF builds cleanly with original bank header and DB rows', async () => {
+test('20. Cloned Bank Statement PDF builds custom PNB cover + DB transaction rows', async () => {
   const built = await buildClonedBankStatementPdfBuffer({
     organizationName: 'Shreeji Caretaker Company',
     locationName: 'Law Garden',
@@ -695,7 +695,7 @@ test('20. Cloned Bank Statement PDF builds cleanly with original bank header and
     month: '2026-11',
     statementHeader: {
       accountNumber: '409100C100000077',
-      branchName: 'RAJSAMAND (KAKROLI)',
+      branchName: 'RAJSAMAND (KAKROLI)RAJSAMAND',
       bankAddress: 'JK MOD STATION ROAD',
       branchPin: '313324',
       branchIfsc: 'PUNB0409100',
@@ -732,6 +732,10 @@ test('20. Cloned Bank Statement PDF builds cleanly with original bank header and
   const extracted = await extractPageTexts(built.buffer);
   assert.equal(extracted.length, 1);
   assert.ok(extracted[0].text.includes('Account Statement for Account Number 409100C100000077'));
+  assert.ok(extracted[0].text.includes('Branch Details'));
+  assert.ok(extracted[0].text.includes('RAJSAMAND'));
+  assert.ok(extracted[0].text.includes('PUNB0409100'));
+  assert.ok(extracted[0].text.includes('HEERA KUNWAR'));
   assert.ok(extracted[0].text.includes('T43571983'));
   assert.ok(extracted[0].text.includes('21,275.00'));
   assert.ok(extracted[0].text.includes('31,83,234.70 Cr.'));

@@ -111,6 +111,16 @@ function imageSize(dataUrl: string) {
 	});
 }
 
+function signatureFormatFrom(type: string, url: string): 'png' | 'jpeg' | null {
+	const mime = String(type || '').toLowerCase();
+	if (mime === 'image/png') return 'png';
+	if (mime === 'image/jpeg' || mime === 'image/jpg') return 'jpeg';
+	const extension = /\.([a-z0-9]+)(?:\?|#|$)/i.exec(url)?.[1]?.toLowerCase();
+	if (extension === 'png') return 'png';
+	if (extension === 'jpg' || extension === 'jpeg') return 'jpeg';
+	return null;
+}
+
 /** Downloads the Cloudinary e-sign so it can be embedded; the export still works without it. */
 export async function loadSignatureImage(url: string): Promise<SignatureImage | null> {
 	if (!url) return null;
@@ -118,7 +128,7 @@ export async function loadSignatureImage(url: string): Promise<SignatureImage | 
 		const response = await fetch(url);
 		if (!response.ok) return null;
 		const blob = await response.blob();
-		const format = blob.type === 'image/png' ? 'png' : blob.type === 'image/jpeg' ? 'jpeg' : null;
+		const format = signatureFormatFrom(blob.type, url);
 		if (!format) return null;
 		const dataUrl = await readAsDataUrl(blob);
 		const size = await imageSize(dataUrl);

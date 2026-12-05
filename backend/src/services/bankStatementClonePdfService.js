@@ -1,14 +1,23 @@
+const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const path = require('path');
 const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
-const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const BankStatementTransaction = require('../models/BankStatementTransaction');
 const StatutorySourceUpload = require('../models/StatutorySourceUpload');
 const Location = require('../models/Location');
 const { httpError } = require('../utils/httpError');
-const { renderPdfPageImage } = require('../utils/pdfPageRender');
+const {
+  getSignedStatutoryDownloadUrl,
+} = require('./cloudinaryService');
 const {
   parseBankStatementHeader,
+  normalizePnbBranchFields,
   parseBankTransactionText,
 } = require('./bankStatementMatchingService');
+
+const PNB_HEADER_PATH = path.join(__dirname, '../assets/pnb-statement-header.png');
+let cachedPnbHeaderBytes = null;
 
 const PAGE_W = 841.89; // A4 Landscape
 const PAGE_H = 595.28;
@@ -95,113 +104,138 @@ const COLUMNS = [
   { key: 'remarks', width: 58.89, align: 'center' },
 ];
 
-/**
- * Exact 90° CW pixel remap for portrait-rotated PNB bank PDFs so Page 1 sits
- * cleanly on A4 landscape without interpolation blur.
- */
-function rotateCanvas90Cw(sourceCanvas) {
-  const width = sourceCanvas.width;
-  const height = sourceCanvas.height;
-  const src = sourceCanvas.getContext('2d').getImageData(0, 0, width, height).data;
-  const rotated = createCanvas(height, width);
-  const destImage = rotated.getContext('2d').createImageData(height, width);
-  const dest = destImage.data;
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const srcIndex = (y * width + x) * 4;
-      const dx = height - 1 - y;
-      const dy = x;
-      const destIndex = (dy * height + dx) * 4;
-      dest[destIndex] = src[srcIndex];
-      dest[destIndex + 1] = src[srcIndex + 1];
-      dest[destIndex + 2] = src[srcIndex + 2];
-      dest[destIndex + 3] = src[srcIndex + 3];
-    }
-  }
-  rotated.getContext('2d').putImageData(destImage, 0, 0);
-  return rotated;
+function loadPnbHeaderBytes() {
+  if (cachedPnbHeaderBytes?.length) return cachedPnbHeaderBytes;
+  cachedPnbHeaderBytes = fs.readFileSync(PNB_HEADER_PATH);
+  return cachedPnbHeaderBytes;
 }
 
 /**
- * Attach Page 1 of the uploaded bank statement PDF onto `doc`.
- * Uses vector copy when unencrypted, or lossless MuPDF raster on A4 landscape for encrypted bank PDFs.
+ * Draw PNB banner + branch/customer block on the current page (same page as the
+ * transaction table, matching the online statement template).
+ * Returns the Y cursor just below the header content.
  */
-async function prependOriginalFirstPage(doc, sourceBuffer) {
-  if (!sourceBuffer?.length) return false;
+async function drawStatementHeaderBlock(page, statementHeader, fontRegular, fontBold, logoImage) {
+  const header = normalizePnbBranchFields(statementHeader || {});
+  const black = rgb(0, 0, 0);
+  const bannerMarginX = 18;
+  let cursorY = PAGE_H - 8;
 
-  // 1) Try direct vector copy first (fast, works for unencrypted PDFs)
-  try {
-    const srcDoc = await PDFDocument.load(sourceBuffer, { ignoreEncryption: false, updateMetadata: false });
-    if (srcDoc.getPageCount() > 0) {
-      const [copied] = await doc.copyPages(srcDoc, [0]);
-      doc.addPage(copied);
-      return true;
-    }
-  } catch (_) {
-    // Encrypted PDF — fall through to MuPDF lossless render below.
-  }
-
-  // 2) Render Page 1 with MuPDF at high DPI and embed onto A4 landscape
-  try {
-    const rendered = await renderPdfPageImage(sourceBuffer, 0, {
-      scale: 3,
-      returnCanvas: true,
+  if (logoImage) {
+    const bannerW = PAGE_W - bannerMarginX * 2;
+    // Keep near-native aspect so the high-res PNB strip stays sharp (no vertical squash).
+    const bannerH = Math.min(52, (logoImage.height / logoImage.width) * bannerW);
+    page.drawImage(logoImage, {
+      x: bannerMarginX,
+      y: cursorY - bannerH,
+      width: bannerW,
+      height: bannerH,
     });
-    let sourceCanvas = rendered.canvas || null;
-    if (!sourceCanvas && rendered.bytes) {
-      const img = await loadImage(rendered.bytes);
-      sourceCanvas = createCanvas(img.width, img.height);
-      sourceCanvas.getContext('2d').drawImage(img, 0, 0);
-    }
-    if (!sourceCanvas) return false;
-
-    // Rotate 90° CW if the rendered page is portrait (PNB statements are rotated 90°)
-    const finalCanvas = sourceCanvas.height > sourceCanvas.width
-      ? rotateCanvas90Cw(sourceCanvas)
-      : sourceCanvas;
-    const pngBytes = finalCanvas.toBuffer('image/png');
-    const embedded = await doc.embedPng(pngBytes);
-    const page = doc.addPage([PAGE_W, PAGE_H]);
-    const margin = 14;
-    const maxW = PAGE_W - margin * 2;
-    const maxH = PAGE_H - margin * 2;
-    const aspect = finalCanvas.width / (finalCanvas.height || 1);
-    let drawW = maxW;
-    let drawH = drawW / aspect;
-    if (drawH > maxH) {
-      drawH = maxH;
-      drawW = drawH * aspect;
-    }
-    const x = margin + (maxW - drawW) / 2;
-    const y = margin + (maxH - drawH) / 2;
-    page.drawImage(embedded, { x, y, width: drawW, height: drawH });
-    return true;
-  } catch (error) {
-    console.warn('Could not prepend original bank statement page 1:', error.message || error);
-    return false;
+    cursorY -= bannerH + 12;
+  } else {
+    cursorY -= 8;
   }
+
+  const accountNo = safePdfText(header.accountNumber || '');
+  const titleText = accountNo
+    ? `Account Statement for Account Number ${accountNo}`
+    : 'Account Statement';
+  const titleSize = 10.5;
+  const titleW = fontRegular.widthOfTextAtSize(titleText, titleSize);
+  page.drawText(titleText, {
+    x: (PAGE_W - titleW) / 2,
+    y: cursorY,
+    size: titleSize,
+    font: fontRegular,
+    color: black,
+  });
+  cursorY -= 18;
+
+  const labelX = 40;
+  const valueX = 150;
+  const sectionGap = 8;
+  const lineGap = 11;
+  const labelSize = 9;
+  const valueSize = 9;
+
+  const drawSectionTitle = (title) => {
+    page.drawText(safePdfText(title), {
+      x: labelX,
+      y: cursorY,
+      size: 9.5,
+      font: fontBold,
+      color: black,
+    });
+    cursorY -= lineGap;
+  };
+
+  const drawField = (label, value) => {
+    page.drawText(safePdfText(label), {
+      x: labelX,
+      y: cursorY,
+      size: labelSize,
+      font: fontBold,
+      color: black,
+    });
+    const lines = wrapText(value || '', fontRegular, valueSize, PAGE_W - valueX - 40);
+    for (let i = 0; i < lines.length; i += 1) {
+      page.drawText(lines[i], {
+        x: valueX,
+        y: cursorY - i * lineGap,
+        size: valueSize,
+        font: fontRegular,
+        color: black,
+      });
+    }
+    cursorY -= Math.max(1, lines.length) * lineGap;
+  };
+
+  drawSectionTitle('Branch Details');
+  drawField('Branch Name:', header.branchName);
+  drawField('Bank Address:', header.bankAddress);
+  drawField('City:', header.branchCity);
+  drawField('Pin:', header.branchPin);
+  drawField('IFSC Code:', header.branchIfsc);
+  cursorY -= sectionGap;
+
+  drawSectionTitle('Customer Details');
+  drawField('Account Name:', header.accountName);
+  drawField('Customer Address:', header.customerAddress);
+  drawField('City:', header.customerCity);
+  drawField('Pin:', header.customerPin);
+  cursorY -= sectionGap;
+
+  drawField('Nominee :', header.nominee);
+  drawField('Statement Period :', header.statementPeriod);
+
+  return cursorY - 10;
 }
 
 /**
- * Generate a cloned Bank Statement PDF matching the exact minimalist table layout
- * of the original statement: optional original Page 1 first, then pure white
- * black-bordered 8-column grid pages with "Page No X" footer.
+ * Generate a cloned Bank Statement PDF: PNB header + transaction table on the
+ * same first page (like the online statement), with overflow on later pages.
  */
 async function buildClonedBankStatementPdfBuffer({
   statementHeader = null,
   transactions = [],
-  sourcePdfBuffer = null,
+  sourcePdfBuffer = null, // kept for callers; cover no longer copies original PDF page 1
 }) {
+  void sourcePdfBuffer;
   const doc = await PDFDocument.create();
   const fontRegular = await doc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
 
-  const prependedFirstPage = await prependOriginalFirstPage(doc, sourcePdfBuffer);
-  const startPageOffset = prependedFirstPage ? 1 : 0;
+  let logoImage = null;
+  try {
+    logoImage = await doc.embedPng(loadPnbHeaderBytes());
+  } catch (error) {
+    console.warn('Could not embed PNB header banner:', error.message || error);
+  }
 
   const black = rgb(0, 0, 0);
   const gridColor = rgb(0.15, 0.15, 0.15);
 
-  const header = statementHeader || {};
+  const header = normalizePnbBranchFields(statementHeader || {});
   const accountNo = safePdfText(header.accountNumber || '');
   const titleText = accountNo
     ? `Account Statement for Account Number ${accountNo}`
@@ -214,6 +248,7 @@ async function buildClonedBankStatementPdfBuffer({
 
   let page = null;
   let cursorY = 0;
+  let isFirstPage = true;
 
   const drawVerticalGridLines = (topY, bottomY) => {
     let x = MARGIN_X;
@@ -228,22 +263,7 @@ async function buildClonedBankStatementPdfBuffer({
     }
   };
 
-  const addNewPage = () => {
-    page = doc.addPage([PAGE_W, PAGE_H]);
-    cursorY = PAGE_H - MARGIN_TOP;
-
-    // Single title line at top — exact match to original PDF
-    const titleW = fontRegular.widthOfTextAtSize(titleText, 10.5);
-    page.drawText(titleText, {
-      x: Math.max(MARGIN_X, (PAGE_W - titleW) / 2 - 40),
-      y: cursorY - 10,
-      size: 10.5,
-      font: fontRegular,
-      color: black,
-    });
-    cursorY -= 22;
-
-    // Top border of the table
+  const startTableTopBorder = () => {
     page.drawLine({
       start: { x: MARGIN_X, y: cursorY },
       end: { x: PAGE_W - MARGIN_X, y: cursorY },
@@ -252,7 +272,35 @@ async function buildClonedBankStatementPdfBuffer({
     });
   };
 
-  addNewPage();
+  const addNewPage = async () => {
+    page = doc.addPage([PAGE_W, PAGE_H]);
+
+    if (isFirstPage) {
+      cursorY = await drawStatementHeaderBlock(
+        page,
+        header,
+        fontRegular,
+        fontBold,
+        logoImage,
+      );
+      isFirstPage = false;
+    } else {
+      cursorY = PAGE_H - MARGIN_TOP;
+      const titleW = fontRegular.widthOfTextAtSize(titleText, 10.5);
+      page.drawText(titleText, {
+        x: Math.max(MARGIN_X, (PAGE_W - titleW) / 2 - 40),
+        y: cursorY - 10,
+        size: 10.5,
+        font: fontRegular,
+        color: black,
+      });
+      cursorY -= 22;
+    }
+
+    startTableTopBorder();
+  };
+
+  await addNewPage();
 
   let totalAmount = 0;
 
@@ -285,7 +333,7 @@ async function buildClonedBankStatementPdfBuffer({
     const rowH = Math.max(maxLines * lineHeight + cellPadY * 2, 22);
 
     if (cursorY - rowH < MARGIN_BOTTOM) {
-      addNewPage();
+      await addNewPage();
     }
 
     const topY = cursorY;
@@ -328,9 +376,9 @@ async function buildClonedBankStatementPdfBuffer({
     cursorY = bottomY;
   }
 
-  // Footer: "Page No 2", "Page No 3", ... (skip Page 1 if it is the original uploaded PDF's Page 1)
+  // Footer on every page
   const totalPages = doc.getPageCount();
-  for (let p = startPageOffset; p < totalPages; p += 1) {
+  for (let p = 0; p < totalPages; p += 1) {
     const pg = doc.getPage(p);
     const pageLabel = `Page No ${p + 1}`;
     pg.drawText(pageLabel, {
@@ -346,23 +394,115 @@ async function buildClonedBankStatementPdfBuffer({
   return { buffer, pageCount: totalPages, totalAmount };
 }
 
+function bufferFromStoredFile(file) {
+  if (!file) return null;
+  if (Buffer.isBuffer(file)) return file.length ? file : null;
+  if (file.buffer) {
+    const buf = Buffer.isBuffer(file.buffer) ? file.buffer : Buffer.from(file.buffer);
+    return buf.length ? buf : null;
+  }
+  try {
+    const buf = Buffer.from(file);
+    return buf.length ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+function fetchUrlBuffer(url) {
+  return new Promise((resolve, reject) => {
+    const client = String(url).startsWith('http://') ? http : https;
+    const request = client.get(url, (response) => {
+      if (response.statusCode && response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
+        response.resume();
+        fetchUrlBuffer(response.headers.location).then(resolve).catch(reject);
+        return;
+      }
+      if (response.statusCode !== 200) {
+        response.resume();
+        reject(new Error(`HTTP ${response.statusCode}`));
+        return;
+      }
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => resolve(Buffer.concat(chunks)));
+    });
+    request.on('error', reject);
+  });
+}
+
+async function loadSourcePdfBuffer(source) {
+  const fromMongo = bufferFromStoredFile(source?.file);
+  if (fromMongo) return fromMongo;
+
+  if (source?.cloudinaryPublicId) {
+    const signedUrl = getSignedStatutoryDownloadUrl(
+      source.cloudinaryPublicId,
+      source.cloudinaryResourceType || 'raw',
+    );
+    if (signedUrl) {
+      try {
+        const buf = await fetchUrlBuffer(signedUrl);
+        if (buf?.length) return buf;
+      } catch (error) {
+        console.warn('Signed Cloudinary fetch for bank source failed:', error.message || error);
+      }
+    }
+  }
+
+  if (source?.cloudinaryUrl) {
+    try {
+      const buf = await fetchUrlBuffer(source.cloudinaryUrl);
+      if (buf?.length) return buf;
+    } catch (error) {
+      console.warn('Cloudinary URL fetch for bank source failed:', error.message || error);
+    }
+  }
+
+  return null;
+}
+
+const SOURCE_SELECT = '+file statementHeader cloudinaryPublicId cloudinaryUrl cloudinaryResourceType fileName';
+
+/**
+ * Prefer the source upload for this month. If it was deleted but DB rows still point at the
+ * same original PDF filename, reuse that upload so Get All Documents can still prepend page 1
+ * (bank logo / account header).
+ */
+async function findBankStatementSource(month) {
+  const forMonth = await StatutorySourceUpload.findOne({
+    month,
+    docType: 'bank_statement',
+  })
+    .sort({ createdAt: -1 })
+    .select(SOURCE_SELECT)
+    .lean();
+  if (forMonth) return forMonth;
+
+  const sourceNames = (await BankStatementTransaction.distinct('sourceFileName', {
+    month,
+    sourceFileName: { $nin: [null, ''] },
+  })).filter(Boolean);
+  if (!sourceNames.length) return null;
+
+  return StatutorySourceUpload.findOne({
+    docType: 'bank_statement',
+    fileName: { $in: sourceNames },
+  })
+    .sort({ createdAt: -1 })
+    .select(SOURCE_SELECT)
+    .lean();
+}
+
 /**
  * Load statementHeader + raw PDF buffer from the uploaded bank_statement source for this month.
  * If an older upload didn't have statementHeader cached yet, parse Page 1 once and cache it.
  */
 async function resolveSourceForMonth(month) {
-  const source = await StatutorySourceUpload.findOne({
-    month,
-    docType: 'bank_statement',
-  })
-    .sort({ createdAt: -1 })
-    .select('+file statementHeader')
-    .lean();
-
+  const source = await findBankStatementSource(month);
   if (!source) return { statementHeader: null, sourcePdfBuffer: null };
-  const sourcePdfBuffer = source.file
-    ? (Buffer.isBuffer(source.file) ? source.file : Buffer.from(source.file.buffer))
-    : null;
+
+  const sourcePdfBuffer = await loadSourcePdfBuffer(source);
 
   if (source.statementHeader && Object.values(source.statementHeader).some(Boolean)) {
     return { statementHeader: source.statementHeader, sourcePdfBuffer };

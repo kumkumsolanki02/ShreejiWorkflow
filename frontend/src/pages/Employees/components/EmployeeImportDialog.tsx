@@ -89,7 +89,9 @@ function EmployeeImportDialog({ isOpen, organizationName, onClose, onImport }: E
         <ModalHeader>
           <Text>Import employees from Excel</Text>
           <Text mt={0.5} fontSize="sm" fontWeight="400" color="slate.500">
-            {organizationName ? `Employees will be added to ${organizationName}.` : 'Employees will be added without an organization; assign them later.'}
+            {organizationName
+              ? `Employees will be assigned to the Organization and Location filled in Excel (defaults to ${organizationName} if left blank).`
+              : 'Fill the Organization and Location columns in Excel to automatically assign employees on upload.'}
           </Text>
         </ModalHeader>
         <ModalCloseButton isDisabled={isUploading} />
@@ -104,8 +106,8 @@ function EmployeeImportDialog({ isOpen, organizationName, onClose, onImport }: E
                   </Button>
                 </ListItem>
                 <ListItem>The "Employees" sheet starts with two yellow example rows that show how to fill it; they are ignored on upload. Add your employees below them, one per row. The "Help" sheet explains every column.</ListItem>
-                <ListItem>Name and Email are required. Use the dropdowns for designation, type, skill and Yes/No columns. Write dates as DD-MM-YYYY.</ListItem>
-                <ListItem>Save the file and upload it below.</ListItem>
+                <ListItem>Only Name of employee is required. Use the dropdowns for Organization, Location, Designation, Type of employment, Skill category, and Yes/No columns. Write dates as DD-MM-YYYY.</ListItem>
+                <ListItem>Save the file and upload it below — employees will be automatically assigned to their Organization and Location.</ListItem>
               </OrderedList>
             </Box>
 
