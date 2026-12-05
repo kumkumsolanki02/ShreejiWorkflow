@@ -107,6 +107,12 @@ export type BankStatementTransactionsResponse = {
 		nonEmployee: number;
 		totalAmount: number;
 	};
+	pagination: {
+		page: number;
+		limit: number;
+		total: number;
+		totalPages: number;
+	};
 };
 
 function contentTypeForFile(fileName = '', mimeType = '') {
@@ -199,6 +205,8 @@ export async function listBankStatementTransactions(params: {
 	locationId?: string;
 	organizationId?: string;
 	search?: string;
+	page?: number;
+	limit?: number;
 } = {}): Promise<BankStatementTransactionsResponse> {
 	const { data } = await api.get<BankStatementTransactionsResponse>('/statutory-documents/bank-transactions', { params });
 	return {
@@ -210,6 +218,12 @@ export async function listBankStatementTransactions(params: {
 			unmatched: 0,
 			nonEmployee: 0,
 			totalAmount: 0,
+		},
+		pagination: data.pagination || {
+			page: 1,
+			limit: params.limit || 10,
+			total: data.transactions?.length || 0,
+			totalPages: 1,
 		},
 	};
 }

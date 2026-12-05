@@ -83,6 +83,8 @@ async function listBankTransactions(req, res) {
     locationId: typeof req.query.locationId === 'string' ? req.query.locationId : undefined,
     organizationId: typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined,
     search: typeof req.query.search === 'string' ? req.query.search : undefined,
+    page: req.query.page,
+    limit: req.query.limit,
   });
   res.json(result);
 }

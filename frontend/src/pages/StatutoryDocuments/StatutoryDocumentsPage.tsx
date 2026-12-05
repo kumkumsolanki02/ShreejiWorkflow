@@ -41,6 +41,7 @@ import {
 	PeopleArt,
 	PeopleIcon,
 	StatStrip,
+	TableFooter,
 	WalletArt,
 	WalletIcon,
 	type DataTableColumn,
@@ -926,6 +927,8 @@ function formatInrAmount(amount: number) {
 	return `₹${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+const BANK_TX_PAGE_SIZE = 10;
+
 function BankTransactionsSection({
 	month,
 	reloadKey,
@@ -945,23 +948,44 @@ function BankTransactionsSection({
 		nonEmployee: 0,
 		totalAmount: 0,
 	});
+	const [pagination, setPagination] = useState({ page: 1, limit: BANK_TX_PAGE_SIZE, total: 0, totalPages: 1 });
+	const [page, setPage] = useState(1);
 	const [statusFilter, setStatusFilter] = useState<'ALL' | BankTransactionStatus>('ALL');
 	const [search, setSearch] = useState('');
+	const [debouncedSearch, setDebouncedSearch] = useState('');
 	const [isLoading, setIsLoading] = useState(false);
+
+	useEffect(() => {
+		const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 300);
+		return () => window.clearTimeout(timer);
+	}, [search]);
+
+	useEffect(() => {
+		setPage(1);
+	}, [month, statusFilter, debouncedSearch, reloadKey]);
 
 	useEffect(() => {
 		let alive = true;
 		async function load() {
 			setIsLoading(true);
 			try {
-				const res = await listBankStatementTransactions({ month });
+				const res = await listBankStatementTransactions({
+					month,
+					status: statusFilter === 'ALL' ? undefined : statusFilter,
+					search: debouncedSearch || undefined,
+					page,
+					limit: BANK_TX_PAGE_SIZE,
+				});
 				if (!alive) return;
 				setRows(res.transactions);
 				setSummary(res.summary);
+				setPagination(res.pagination);
+				if (res.pagination.page !== page) setPage(res.pagination.page);
 				onCountChange?.(res.summary.total);
 			} catch (error) {
 				if (!alive) return;
 				setRows([]);
+				setPagination({ page: 1, limit: BANK_TX_PAGE_SIZE, total: 0, totalPages: 1 });
 				toast({ title: errorMessage(error, 'Unable to load extracted bank statement data.'), status: 'error', position: 'top' });
 			} finally {
 				if (alive) setIsLoading(false);
@@ -969,23 +993,7 @@ function BankTransactionsSection({
 		}
 		void load();
 		return () => { alive = false; };
-	}, [month, reloadKey, toast, onCountChange]);
-
-	const filteredRows = useMemo(() => {
-		const q = search.trim().toLowerCase();
-		return rows.filter((row) => {
-			if (statusFilter !== 'ALL' && row.status !== statusFilter) return false;
-			if (!q) return true;
-			return (
-				row.matchedEmployeeName.toLowerCase().includes(q)
-				|| row.beneficiaryName.toLowerCase().includes(q)
-				|| row.accountNumber.toLowerCase().includes(q)
-				|| row.ifsc.toLowerCase().includes(q)
-				|| row.locationName.toLowerCase().includes(q)
-				|| row.particulars.toLowerCase().includes(q)
-			);
-		});
-	}, [rows, statusFilter, search]);
+	}, [month, reloadKey, page, statusFilter, debouncedSearch, toast, onCountChange]);
 
 	const columns: DataTableColumn<BankStatementTransactionRow>[] = [
 		{
@@ -1127,21 +1135,25 @@ function BankTransactionsSection({
 				</FilterBar>
 			)}
 		>
-			{filteredRows.length === 0 && !isLoading ? (
-				<Box p={6}>
-					<EmptyState
-						title="No bank statement entries yet"
-						description="Upload a bank statement PDF in the Bank tab to extract and save transactions here."
+			<DataTable
+				columns={columns}
+				rows={rows}
+				rowKey={(row) => row.id}
+				isLoading={isLoading}
+				emptyTitle="No bank statement entries yet"
+				emptyDescription="Upload a bank statement PDF in the Bank tab to extract and save transactions here."
+				footer={pagination.total > BANK_TX_PAGE_SIZE ? (
+					<TableFooter
+						page={pagination.page}
+						pageSize={BANK_TX_PAGE_SIZE}
+						total={pagination.total}
+						totalPages={pagination.totalPages}
+						noun="transactions"
+						isDisabled={isLoading}
+						onPageChange={setPage}
 					/>
-				</Box>
-			) : (
-				<DataTable
-					columns={columns}
-					rows={filteredRows}
-					rowKey={(row) => row.id}
-					isLoading={isLoading}
-				/>
-			)}
+				) : undefined}
+			/>
 		</ContentCard>
 	);
 }

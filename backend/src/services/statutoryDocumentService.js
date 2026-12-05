@@ -2258,13 +2258,18 @@ async function listStatutoryDocuments({ month, docType, organizationId, location
   };
 }
 
-async function listBankStatementTransactions({
-  month,
-  status,
-  locationId,
-  organizationId,
-  search,
-} = {}) {
+const BANK_TX_PAGE_SIZE = 10;
+const BANK_TX_MAX_PAGE_SIZE = 100;
+
+function bankStatementScopeFilter({ month, locationId, organizationId } = {}) {
+  const parts = [notExpiredFilter()];
+  if (month) parts.push({ month });
+  if (locationId) parts.push({ locationId });
+  if (organizationId) parts.push({ organizationId });
+  return parts.length === 1 ? parts[0] : { $and: parts };
+}
+
+function bankStatementListFilter({ month, status, locationId, organizationId, search } = {}) {
   const parts = [notExpiredFilter()];
   if (month) parts.push({ month });
   if (status && status !== 'ALL') parts.push({ status });
@@ -2284,14 +2289,92 @@ async function listBankStatementTransactions({
       ],
     });
   }
+  return parts.length === 1 ? parts[0] : { $and: parts };
+}
 
-  const filter = parts.length === 1 ? parts[0] : { $and: parts };
-  const rows = await BankStatementTransaction.find(filter)
-    .sort({ pageNumber: 1, rowIndex: 1, createdAt: 1 })
-    .lean();
+function publicBankStatementTransaction(row) {
+  return {
+    id: String(row._id),
+    month: row.month,
+    sourceFileName: row.sourceFileName || '',
+    pageNumber: row.pageNumber || 1,
+    rowIndex: row.rowIndex || 0,
+    txnNo: row.txnNo || '',
+    transactionType: row.transactionType || 'OTHER',
+    transactionReference: row.transactionReference || '',
+    debitCredit: row.debitCredit || '',
+    extractionConfidence: Number(row.extractionConfidence) || 0,
+    transactionDate: row.transactionDate || '',
+    particulars: row.particulars || '',
+    beneficiaryName: row.beneficiaryName || '',
+    accountNumber: row.accountNumber || '',
+    ifsc: row.ifsc || '',
+    maskedAccountLast4: row.maskedAccountLast4 || '',
+    amount: Number(row.amount) || 0,
+    status: row.status,
+    matchingLevel: row.matchingLevel || 6,
+    matchingMethod: row.matchingMethod || 'UNMATCHED',
+    confidenceScore: row.confidenceScore || 0,
+    matchingReasons: row.matchingReasons || [],
+    reviewStatus: row.reviewStatus || '',
+    matchedEmployeeId: row.matchedEmployeeId ? String(row.matchedEmployeeId) : null,
+    matchedEmployeeName: row.matchedEmployeeName || '',
+    organizationId: row.organizationId ? String(row.organizationId) : null,
+    locationId: row.locationId ? String(row.locationId) : null,
+    locationName: row.locationName || '',
+    createdAt: row.createdAt,
+  };
+}
+
+async function listBankStatementTransactions({
+  month,
+  status,
+  locationId,
+  organizationId,
+  search,
+  page,
+  limit,
+} = {}) {
+  const scopeFilter = bankStatementScopeFilter({ month, locationId, organizationId });
+  const listFilter = bankStatementListFilter({ month, status, locationId, organizationId, search });
+
+  const pageSize = Math.min(
+    Math.max(1, Number(limit) || BANK_TX_PAGE_SIZE),
+    BANK_TX_MAX_PAGE_SIZE,
+  );
+  const requestedPage = Math.max(1, Number(page) || 1);
+
+  const [statusCounts, amountAgg, total, rows] = await Promise.all([
+    BankStatementTransaction.aggregate([
+      { $match: scopeFilter },
+      { $group: { _id: '$status', count: { $sum: 1 } } },
+    ]),
+    BankStatementTransaction.aggregate([
+      { $match: { $and: [scopeFilter, { status: 'EXACT_MATCH' }] } },
+      { $group: { _id: null, totalAmount: { $sum: '$amount' } } },
+    ]),
+    BankStatementTransaction.countDocuments(listFilter),
+    BankStatementTransaction.find(listFilter)
+      .sort({ pageNumber: 1, rowIndex: 1, createdAt: 1 })
+      .skip((requestedPage - 1) * pageSize)
+      .limit(pageSize)
+      .lean(),
+  ]);
+
+  // If the requested page is past the end (filters changed), clamp and re-fetch.
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.min(requestedPage, totalPages);
+  let pageRows = rows;
+  if (currentPage !== requestedPage) {
+    pageRows = await BankStatementTransaction.find(listFilter)
+      .sort({ pageNumber: 1, rowIndex: 1, createdAt: 1 })
+      .skip((currentPage - 1) * pageSize)
+      .limit(pageSize)
+      .lean();
+  }
 
   const summary = {
-    total: rows.length,
+    total: 0,
     exactMatch: 0,
     reviewRequired: 0,
     unmatched: 0,
@@ -2299,60 +2382,26 @@ async function listBankStatementTransactions({
     beneficiaryExtracted: 0,
     missingNames: 0,
     missingAccounts: 0,
-    totalAmount: 0,
+    totalAmount: Number(amountAgg[0]?.totalAmount) || 0,
   };
+  for (const { _id: rowStatus, count } of statusCounts) {
+    summary.total += count;
+    if (rowStatus === 'EXACT_MATCH') summary.exactMatch = count;
+    else if (rowStatus === 'REVIEW_REQUIRED') summary.reviewRequired = count;
+    else if (rowStatus === 'NON_EMPLOYEE_TRANSACTION') summary.nonEmployee = count;
+    else summary.unmatched += count;
+  }
 
-  const transactions = rows.map((row) => {
-    if (row.status === 'EXACT_MATCH') {
-      summary.exactMatch += 1;
-      summary.totalAmount += Number(row.amount) || 0;
-    } else if (row.status === 'REVIEW_REQUIRED') {
-      summary.reviewRequired += 1;
-    } else if (row.status === 'NON_EMPLOYEE_TRANSACTION') {
-      summary.nonEmployee += 1;
-    } else {
-      summary.unmatched += 1;
-    }
-    if (row.status !== 'NON_EMPLOYEE_TRANSACTION') {
-      if (row.beneficiaryName) summary.beneficiaryExtracted += 1;
-      else summary.missingNames += 1;
-      if (!row.accountNumber && !row.maskedAccountLast4) summary.missingAccounts += 1;
-    }
-
-    return {
-      id: String(row._id),
-      month: row.month,
-      sourceFileName: row.sourceFileName || '',
-      pageNumber: row.pageNumber || 1,
-      rowIndex: row.rowIndex || 0,
-      txnNo: row.txnNo || '',
-      transactionType: row.transactionType || 'OTHER',
-      transactionReference: row.transactionReference || '',
-      debitCredit: row.debitCredit || '',
-      extractionConfidence: Number(row.extractionConfidence) || 0,
-      transactionDate: row.transactionDate || '',
-      particulars: row.particulars || '',
-      beneficiaryName: row.beneficiaryName || '',
-      accountNumber: row.accountNumber || '',
-      ifsc: row.ifsc || '',
-      maskedAccountLast4: row.maskedAccountLast4 || '',
-      amount: Number(row.amount) || 0,
-      status: row.status,
-      matchingLevel: row.matchingLevel || 6,
-      matchingMethod: row.matchingMethod || 'UNMATCHED',
-      confidenceScore: row.confidenceScore || 0,
-      matchingReasons: row.matchingReasons || [],
-      reviewStatus: row.reviewStatus || '',
-      matchedEmployeeId: row.matchedEmployeeId ? String(row.matchedEmployeeId) : null,
-      matchedEmployeeName: row.matchedEmployeeName || '',
-      organizationId: row.organizationId ? String(row.organizationId) : null,
-      locationId: row.locationId ? String(row.locationId) : null,
-      locationName: row.locationName || '',
-      createdAt: row.createdAt,
-    };
-  });
-
-  return { transactions, summary };
+  return {
+    transactions: pageRows.map(publicBankStatementTransaction),
+    summary,
+    pagination: {
+      page: currentPage,
+      limit: pageSize,
+      total,
+      totalPages,
+    },
+  };
 }
 
 async function resolveDocumentBuffer(document) {
