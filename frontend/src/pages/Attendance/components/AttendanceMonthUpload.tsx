@@ -41,6 +41,7 @@ import { ApiError } from '../../../services/api';
 import {
   bulkMarkAttendance,
   parseAttendanceMonth,
+  type AttendanceBulkResponse,
   type AttendanceMarkDetail,
   type AttendanceMonthParseResponse,
   type AttendanceMonthParseRow,
@@ -72,7 +73,7 @@ type AttendanceMonthUploadProps = {
   locationId: string;
   onClose: () => void;
   onBusyChange: (busy: boolean) => void;
-  onSaved: (result: { saved: number; updated: number; skippedDuplicates: number; skippedInvalid: number; skippedBlocked?: number; skippedOverLimit?: number }) => void;
+  onSaved: (result: AttendanceBulkResponse) => void;
 };
 
 const PAGE_SIZE = 10;
