@@ -16,6 +16,7 @@ const invoices = require('../services/clientInvoiceService');
 const { getInvoiceSettingsFor, getSettingsFor } = require('../services/documentSettingsService');
 
 const r2 = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+const r3 = (value) => Math.round((Number(value) + Number.EPSILON) * 1000) / 1000;
 const failures = [];
 let checks = 0;
 
@@ -137,7 +138,7 @@ async function verifyLocationMonth({ user, organization, location, month, skills
     const priced = (busy.length ? busy : rows).filter((row) => row.daily > 0);
     const weight = (row) => (busy.length ? row.paidDays : 1);
     const total = priced.reduce((sum, row) => sum + weight(row), 0);
-    return total ? r2(priced.reduce((sum, row) => sum + row.daily * weight(row), 0) / total) : 0;
+    return total ? r3(priced.reduce((sum, row) => sum + row.daily * weight(row), 0) / total) : 0;
   };
   const categoryRows = working.length ? working : all;
   const labour = setup?.autoLabour === false ? [] : [...new Set(categoryRows.map((row) => row.employee.skillCategory).filter(Boolean))].sort().map((category) => {
@@ -145,21 +146,21 @@ async function verifyLocationMonth({ user, organization, location, month, skills
     const busy = group.filter((row) => row.paidDays > 0);
     const manDays = busy.reduce((sum, row) => sum + row.paidDays, 0);
     const monthly = qtyType !== 'mandays';
-    const qty = qtyType === 'manmonths' ? Math.round((manDays / monthDays + Number.EPSILON) * 1000) / 1000 : qtyType === 'persons' ? (manDays > 0 ? busy.length : 0) : r2(manDays);
-    const rate = r2(wageOf(group) * (monthly ? monthDays : 1) * (1 + loading) * (1 + contractorProfit) * (1 + serviceCharge));
-    return { qty, rate, amount: r2(qty * rate) };
+    const qty = qtyType === 'manmonths' ? Math.round((manDays / monthDays + Number.EPSILON) * 1000) / 1000 : qtyType === 'persons' ? (manDays > 0 ? busy.length : 0) : r3(manDays);
+    const rate = r3(wageOf(group) * (monthly ? monthDays : 1) * (1 + loading) * (1 + contractorProfit) * (1 + serviceCharge));
+    return { qty, rate, amount: r3(qty * rate) };
   });
   const relievingRate = Number(settings.relievingRate || 0) / 100;
   const relieving = (setup?.items || [])
     .filter((item) => item.section === 'service' && item.rateSource === 'relieving' && billedIn(item, month))
     .map((item) => {
-      const rate = r2(r2(wageOf(all) * (1 + loading) * (1 + contractorProfit) * (1 + serviceCharge)) * relievingRate);
-      return { qty: item.defaultQty || 0, rate, amount: r2((item.defaultQty || 0) * rate) };
+      const rate = r3(r3(wageOf(all) * (1 + loading) * (1 + contractorProfit) * (1 + serviceCharge)) * relievingRate);
+      return { qty: item.defaultQty || 0, rate, amount: r3((item.defaultQty || 0) * rate) };
     });
   const supplyItems = setup ? setup.items : [{ section: 'supply', rate: 0, defaultQty: 0 }];
   const supply = supplyItems
     .filter((item) => item.section === 'supply' && billedIn(item, month))
-    .map((item) => ({ qty: item.defaultQty || 0, rate: item.rate || 0, amount: r2((item.defaultQty || 0) * (item.rate || 0)) }));
+    .map((item) => ({ qty: item.defaultQty || 0, rate: item.rate || 0, amount: r3((item.defaultQty || 0) * (item.rate || 0)) }));
   if (setup?.autoLabour !== false) {
     const lines = [...labour, ...relieving, ...supply];
     expect(`${tag} invoice line count`, preview.items.length, lines.length);
@@ -170,17 +171,18 @@ async function verifyLocationMonth({ user, organization, location, month, skills
       expect(`${tag} invoice line ${index + 1} amount`, item.amount, lines[index].amount);
     });
   }
-  const serviceTotal = r2(preview.items.filter((item) => item.section === 'service').reduce((sum, item) => sum + item.amount, 0));
-  const supplyTotal = r2(preview.items.filter((item) => item.section === 'supply').reduce((sum, item) => sum + item.amount, 0));
-  const gst = r2(serviceTotal * ((setup?.gstRate ?? 18) / 100));
+  const serviceTotal = r3(preview.items.filter((item) => item.section === 'service').reduce((sum, item) => sum + item.amount, 0));
+  const supplyTotal = r3(preview.items.filter((item) => item.section === 'supply').reduce((sum, item) => sum + item.amount, 0));
+  const gstRate = setup?.gstRate ?? 18;
+  const gst = Math.round(Math.round(serviceTotal * 100) * gstRate / 100) / 100;
   expect(`${tag} invoice service total`, preview.totals.serviceTotal, serviceTotal);
   expect(`${tag} invoice GST`, preview.totals.gstAmount, gst);
-  expect(`${tag} invoice net payable`, preview.totals.netPayable, r2(serviceTotal + supplyTotal + gst));
-  expect(`${tag} invoice man-days`, preview.attendance.totalManDays, r2(working.reduce((sum, row) => sum + row.paidDays, 0)));
+  expect(`${tag} invoice net payable`, preview.totals.netPayable, r3(serviceTotal + supplyTotal + gst));
+  expect(`${tag} invoice man-days`, preview.attendance.totalManDays, r3(working.reduce((sum, row) => sum + row.paidDays, 0)));
   for (const line of preview.attendance.employees) {
     const row = expected.get(line.employeeId);
     expect(`${tag} ${line.name} breakdown daily wage`, line.dailySalary, row.daily);
-    expect(`${tag} ${line.name} breakdown salary`, line.salary, r2(row.daily * row.paidDays));
+    expect(`${tag} ${line.name} breakdown salary`, line.salary, r3(row.daily * row.paidDays));
   }
 }
 
@@ -188,10 +190,11 @@ async function verifySavedInvoices() {
   const saved = await ClientInvoice.find({}).lean();
   expect('saved invoice numbers are unique', new Set(saved.map((invoice) => invoice.invoiceNumber)).size, saved.length);
   for (const invoice of saved) {
-    invoice.items.forEach((item, index) => expect(`saved ${invoice.invoiceNumber} line ${index + 1} amount`, item.amount, r2(item.qty * item.rate)));
-    const service = r2(invoice.items.filter((item) => item.section === 'service').reduce((sum, item) => sum + item.amount, 0));
-    const supply = r2(invoice.items.filter((item) => item.section === 'supply').reduce((sum, item) => sum + item.amount, 0));
-    expect(`saved ${invoice.invoiceNumber} net payable`, invoice.netPayable, r2(service + supply + r2((service * invoice.gstRate) / 100)));
+    invoice.items.forEach((item, index) => expect(`saved ${invoice.invoiceNumber} line ${index + 1} amount`, item.amount, r3(item.qty * item.rate)));
+    const service = r3(invoice.items.filter((item) => item.section === 'service').reduce((sum, item) => sum + item.amount, 0));
+    const supply = r3(invoice.items.filter((item) => item.section === 'supply').reduce((sum, item) => sum + item.amount, 0));
+    const gst = Math.round(Math.round(service * 100) * invoice.gstRate / 100) / 100;
+    expect(`saved ${invoice.invoiceNumber} net payable`, invoice.netPayable, r3(service + supply + gst));
   }
 }
 

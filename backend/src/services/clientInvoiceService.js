@@ -5,7 +5,7 @@ const Location = require('../models/Location');
 const User = require('../models/User');
 const { httpError } = require('../utils/httpError');
 const { getDocumentSettings, getInvoiceSettingsFor } = require('./documentSettingsService');
-const { calculatePayroll, monthRange } = require('./payrollService');
+const { calculatePayrollWithDeductions, monthRange } = require('./payrollService');
 
 const MONTH_NAMES = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
 const QTY_SOURCES = new Set(['manual', 'mandays', 'manmonths', 'persons']);
@@ -41,8 +41,9 @@ function currentChargeFlags(setup) {
 }
 
 /**
- * Service / overhead on-off that were valid in `month`, using chargeHistory
- * the same way Settings → Invoice uses rateHistory for %.
+ * Service / overhead on-off for `month`, using chargeHistory for older periods.
+ * If the setup switch is currently OFF, that always wins — never bill a charge the
+ * location has turned off (avoids 0.001% rows when Invoice setup → Service charge is Off).
  */
 function resolveChargeFlags(setup, month) {
   const current = currentChargeFlags(setup);
@@ -55,8 +56,8 @@ function resolveChargeFlags(setup, month) {
   const period = covering || oldest;
   if (!period) return current;
   return {
-    serviceCharge: period.serviceCharge !== false,
-    overheadCharge: period.overheadCharge !== false,
+    serviceCharge: current.serviceCharge ? period.serviceCharge !== false : false,
+    overheadCharge: current.overheadCharge ? period.overheadCharge !== false : false,
   };
 }
 
@@ -99,9 +100,18 @@ function requireAdmin(user) {
   if (user.role !== 'admin') throw httpError(403, 'Only admins can manage invoices.');
 }
 
-function round(value, decimals = 2) {
+/** Rates keep 3 dp (e.g. 3153.540); money/amounts keep 2 dp (paise) so totals match the printed bill. */
+function round(value, decimals = 3) {
   const factor = 10 ** decimals;
   return Math.round((Number(value) + Number.EPSILON) * factor) / factor;
+}
+
+function roundRate(value) {
+  return round(value, 3);
+}
+
+function roundMoney(value) {
+  return round(value, 2);
 }
 
 function text(value, label, max) {
@@ -131,9 +141,9 @@ function isoDate(value, label, { required = false } = {}) {
 }
 
 function qtyDecimalsFor(item) {
-  if (item.qtySource === 'manmonths') return 3;
   if (item.qtySource === 'persons' || /^no\.?$/i.test(item.unit || '')) return 0;
-  return 2;
+  // Man-days / man-months qty print with 3 decimals to match rate & amount.
+  return 3;
 }
 
 async function findLocation(organizationId, locationId) {
@@ -169,10 +179,13 @@ function defaultItems(categories, qtySource = 'mandays') {
   ];
 }
 
-/** Labour (service) lines are always priced from wages; only supply lines may carry a fixed amount. */
+/** Auto = from wages; relieving = % of auto rate; fixed = typed amount (supply, or OT/unplan extras). */
 function rateSourceOf(item) {
-  const source = RATE_SOURCES.has(item.rateSource) ? item.rateSource : 'auto';
-  return source === 'fixed' && item.section !== 'supply' ? 'auto' : source;
+  return RATE_SOURCES.has(item.rateSource) ? item.rateSource : 'auto';
+}
+
+function sameSkill(left, right) {
+  return (left || '').trim().toLowerCase() === (right || '').trim().toLowerCase();
 }
 
 function percent(value) {
@@ -185,12 +198,15 @@ function rateRules(settings, options = {}) {
   const epf = percent(settings.epfRate);
   const esic = percent(settings.esicRate);
   const bonus = percent(settings.bonusRate);
-  // Per-location InvoiceSetup flags can turn these off without changing the org rates.
-  const service = options.serviceCharge === false ? 0 : percent(settings.serviceChargeRate);
+  // Per-location InvoiceSetup flags turn these off without changing org Settings rates.
+  // Flag off OR rate 0 → omit the line (do not show Service Charge @ 0.001%).
+  const serviceEnabled = options.serviceCharge !== false;
+  const overheadEnabled = options.overheadCharge !== false;
+  const service = serviceEnabled ? percent(settings.serviceChargeRate) : 0;
   // contractorProfitRate is the current field; older settings used overheadRate.
-  const contractorProfit = options.overheadCharge === false
-    ? 0
-    : percent(settings.contractorProfitRate ?? settings.overheadRate);
+  const contractorProfit = overheadEnabled
+    ? percent(settings.contractorProfitRate ?? settings.overheadRate)
+    : 0;
   return {
     epf,
     esic,
@@ -198,6 +214,7 @@ function rateRules(settings, options = {}) {
     contractorProfit,
     service,
     epfCeiling: percent(settings.epfWageCeiling),
+    esicCeiling: percent(settings.esicWageCeiling),
     bonusCeiling: percent(settings.bonusWageCeiling),
     relieving: percent(settings.relievingRate) / 100,
     monthDays: Math.max(1, Math.round(percent(settings.monthDays)) || 26),
@@ -214,6 +231,12 @@ function epfCapPerUnit(item, rules) {
   return isMonthly(item) ? rules.epfCeiling : rules.epfCeiling / rules.monthDays;
 }
 
+/** ESIC is charged on wages up to the monthly ceiling; a day line uses ceiling ÷ paid days in a month. */
+function esicCapPerUnit(item, rules) {
+  if (!rules.esicCeiling) return Infinity;
+  return isMonthly(item) ? rules.esicCeiling : rules.esicCeiling / rules.monthDays;
+}
+
 /** Bonus is charged on wages up to the monthly ceiling; a day line uses ceiling ÷ paid days in a month. */
 function bonusCapPerUnit(item, rules) {
   if (!rules.bonusCeiling) return Infinity;
@@ -224,7 +247,7 @@ function bonusCapPerUnit(item, rules) {
 function unitParts(item, wage, rules) {
   const wages = wage * (isMonthly(item) ? rules.monthDays : 1);
   const epf = (Math.min(wages, epfCapPerUnit(item, rules)) * rules.epf) / 100;
-  const esic = (wages * rules.esic) / 100;
+  const esic = (Math.min(wages, esicCapPerUnit(item, rules)) * rules.esic) / 100;
   const bonus = (Math.min(wages, bonusCapPerUnit(item, rules)) * rules.bonus) / 100;
   const statutory = wages + epf + esic + bonus;
   const contractorProfit = (statutory * rules.contractorProfit) / 100;
@@ -241,7 +264,7 @@ function groupStats(lines, skillCategory) {
   const priced = (working.length ? working : group).filter((line) => dailyWageOf(line) > 0);
   const weight = (line) => (working.length ? line.paidDays : 1);
   const totalWeight = priced.reduce((sum, line) => sum + weight(line), 0);
-  const wage = totalWeight ? round(priced.reduce((sum, line) => sum + dailyWageOf(line) * weight(line), 0) / totalWeight) : 0;
+  const wage = totalWeight ? roundRate(priced.reduce((sum, line) => sum + dailyWageOf(line) * weight(line), 0) / totalWeight) : 0;
   const designations = new Map();
   for (const line of working.length ? working : group) {
     if (line.designation) designations.set(line.designation, (designations.get(line.designation) || 0) + 1);
@@ -258,18 +281,18 @@ function autoRate(item, stats, rules, layout = 'inclusive') {
   const parts = unitParts(item, stats.wage, rules);
   if (layout === 'statutory') {
     // Magarwada-style: wages + EPF + ESIC + bonus only (no contractor profit / service in the labour rate).
-    return { wages: round(parts.wages), rate: round(parts.wages + parts.epf + parts.esic + parts.bonus), parts };
+    return { wages: roundMoney(parts.wages), rate: roundRate(parts.wages + parts.epf + parts.esic + parts.bonus), parts };
   }
-  return { wages: round(parts.wages), rate: round(parts.total), parts };
+  return { wages: roundMoney(parts.wages), rate: roundRate(parts.total), parts };
 }
 
 function rateDetail(source, item, stats, rules, auto) {
   if (source === 'fixed') return 'Fixed rate from setup';
   if (!stats.wage) return 'No daily wage on these employees — set it on the employee or skill category';
-  const base = isMonthly(item) ? `${stats.wage.toFixed(2)} × ${rules.monthDays} days = ${auto.wages.toFixed(2)}` : stats.wage.toFixed(2);
+  const base = isMonthly(item) ? `${stats.wage.toFixed(3)} × ${rules.monthDays} days = ${auto.wages.toFixed(3)}` : stats.wage.toFixed(3);
   const parts = [
     `EPF ${rules.epf}%${rules.epfCeiling ? ` (ceiling ${rules.epfCeiling})` : ''}`,
-    `ESIC ${rules.esic}%`,
+    `ESIC ${rules.esic}%${rules.esicCeiling ? ` (ceiling ${rules.esicCeiling})` : ''}`,
     `Bonus ${rules.bonus}%${rules.bonusCeiling ? ` (ceiling ${rules.bonusCeiling})` : ''}`,
     rules.contractorProfit ? `Contractor profit ${rules.contractorProfit}%` : '',
     rules.service ? `Service ${rules.service}%` : '',
@@ -291,8 +314,14 @@ function statutoryText(rules, layout = 'inclusive') {
   return bits.filter(Boolean).join(', ');
 }
 
-function amountRate(amount, qty, perUnit) {
-  return qty ? round(amount / qty) : round(perUnit);
+/**
+ * Amount is the source of truth (2 dp / paise). Rate is amount ÷ qty at 3 dp.
+ * Do not rebuild amount from qty × rate — that drifts (e.g. 3597.78 → 3597.776).
+ */
+function lineShare(qty, amount, perUnit) {
+  const money = roundMoney(amount);
+  const rate = qty ? roundRate(money / qty) : roundRate(perUnit);
+  return { qty, rate, amount: money };
 }
 
 /**
@@ -300,21 +329,24 @@ function amountRate(amount, qty, perUnit) {
  * When everyone is over the ceiling the line reads as the capped amount spread over full months.
  */
 function epfLine(item, stats, rules, qty, parts) {
-  const perUnit = round(parts.epf);
+  const perUnit = roundRate(parts.epf);
   if (item.qtySource !== 'mandays' || !rules.epfCeiling || !stats.working.length) {
-    return { qty, qtyDecimals: qtyDecimalsFor(item), rate: perUnit, amount: round(qty * parts.epf), capped: false };
+    return { qty, qtyDecimals: qtyDecimalsFor(item), ...lineShare(qty, qty * parts.epf, perUnit), capped: false };
   }
   const monthWages = stats.working.map((line) => dailyWageOf(line) * line.paidDays);
-  const amount = round(monthWages.reduce((sum, wages) => sum + Math.min(wages, rules.epfCeiling), 0) * rules.epf / 100);
+  const amount = roundMoney(monthWages.reduce((sum, wages) => sum + Math.min(wages, rules.epfCeiling), 0) * rules.epf / 100);
   if (monthWages.every((wages) => wages >= rules.epfCeiling)) {
     const fullQty = stats.working.length * rules.monthDays;
-    return { qty: fullQty, qtyDecimals: 0, rate: amountRate(amount, fullQty, 0), amount, capped: true };
+    return { qty: fullQty, qtyDecimals: 0, ...lineShare(fullQty, amount, 0), capped: true };
   }
-  return { qty, qtyDecimals: qtyDecimalsFor(item), rate: amountRate(amount, qty, perUnit), amount, capped: false };
+  return { qty, qtyDecimals: qtyDecimalsFor(item), ...lineShare(qty, amount, perUnit), capped: false };
 }
 
-/** A labour line itemised as separate wage, EPF, ESIC, bonus, contractor profit and service charge rows. */
-function breakupItems(item, description, stats, rules, qty) {
+/**
+ * A labour line itemised as separate wage, EPF, ESIC, bonus, contractor profit and service charge rows.
+ * `extras` (OT / unplan / fixed service lines for this skill) sit before contractor profit and join its base.
+ */
+function breakupItems(item, description, stats, rules, qty, extras = []) {
   const parts = unitParts(item, stats.wage, rules);
   const who = `${item.skillCategory ? `${item.skillCategory} ` : ''}Manpower`;
   const decimals = qtyDecimalsFor(item);
@@ -330,27 +362,38 @@ function breakupItems(item, description, stats, rules, qty) {
     rateSource: 'auto',
     rateDetail: detail,
   });
-  const share = (amount, perUnit) => ({ qty, rate: amountRate(amount, qty, perUnit), amount });
 
-  const wages = round(qty * parts.wages);
+  const wageRate = roundRate(parts.wages);
+  const wages = roundMoney(qty * parts.wages);
   const epf = epfLine(item, stats, rules, qty, parts);
-  const esic = round(qty * parts.esic);
-  const bonus = round(qty * parts.bonus);
-  const profitBase = wages + round(qty * parts.epf) + esic + bonus;
-  const contractorProfit = round(profitBase * rules.contractorProfit / 100);
-  const service = round((profitBase + contractorProfit) * rules.service / 100);
-  const cap = rules.epfCeiling ? round(rules.epfCeiling * rules.epf / 100) : 0;
+  const esic = lineShare(qty, qty * parts.esic, parts.esic);
+  const bonus = lineShare(qty, qty * parts.bonus, parts.bonus);
+  const extrasTotal = roundMoney(extras.reduce((sum, line) => sum + (Number(line.amount) || 0), 0));
+  const profitBase = roundMoney(wages + epf.amount + esic.amount + bonus.amount + extrasTotal);
+  const contractorProfit = lineShare(qty, profitBase * rules.contractorProfit / 100, parts.contractorProfit);
+  const service = lineShare(qty, (profitBase + contractorProfit.amount) * rules.service / 100, parts.service);
+  const cap = rules.epfCeiling ? roundMoney(rules.epfCeiling * rules.epf / 100) : 0;
+  // Magarwada-style: name the monthly ceiling on the EPF line when one is configured.
   const epfText = epf.capped
     ? `EPF / EDLI @ ${rules.epf}% for ${who} @${cap}/- Per Month ( Ceiling upto ${rules.epfCeiling}/- )`
-    : `EPF / EDLI @ ${rules.epf}% for ${who}`;
+    : rules.epfCeiling
+      ? `EPF / EDLI @ ${rules.epf}% On ${rules.epfCeiling}/- Per Manpower`
+      : `EPF / EDLI @ ${rules.epf}% for ${who}`;
+  const esicText = rules.esicCeiling
+    ? `ESIC @ ${rules.esic}% for ${who} ( Ceiling upto ${rules.esicCeiling}/- )`
+    : `ESIC @ ${rules.esic}% for ${who}`;
+  const profitParts = extrasTotal
+    ? 'wages + EPF + ESIC + bonus + OT / unplan'
+    : 'wages + EPF + ESIC + bonus';
 
   return [
-    row('wage', description, { qty, rate: round(parts.wages), amount: wages }, isMonthly(item) ? `Daily wage ${stats.wage.toFixed(2)} × ${rules.monthDays} days` : 'Daily wage'),
+    row('wage', description, { qty, rate: wageRate, amount: wages }, isMonthly(item) ? `Daily wage ${stats.wage.toFixed(3)} × ${rules.monthDays} days` : 'Daily wage'),
     rules.epf ? row('epf', epfText, { qty: epf.qty, qtyDecimals: epf.qtyDecimals, rate: epf.rate, amount: epf.amount }, `${rules.epf}% of wages${rules.epfCeiling ? `, capped at ${rules.epfCeiling} per month` : ''}`) : null,
-    rules.esic ? row('esic', `ESIC @ ${rules.esic}% for ${who}`, share(esic, parts.esic), `${rules.esic}% of wages`) : null,
-    rules.bonus ? row('bonus', `BONUS @ ${rules.bonus}% for ${who}`, share(bonus, parts.bonus), `${rules.bonus}% of wages${rules.bonusCeiling ? `, capped at ${rules.bonusCeiling} per month` : ''}`) : null,
-    rules.contractorProfit ? row('contractorProfit', `Contractor Profit @ ${rules.contractorProfit}%`, share(contractorProfit, parts.contractorProfit), `${rules.contractorProfit}% of wages + EPF + ESIC + bonus`) : null,
-    rules.service ? row('service', `Service Charge @ ${rules.service}% ( Excluding GST )`, share(service, parts.service), `${rules.service}% of wages + EPF + ESIC + bonus + contractor profit`) : null,
+    rules.esic ? row('esic', esicText, esic, `${rules.esic}% of wages${rules.esicCeiling ? `, capped at ${rules.esicCeiling} per month` : ''}`) : null,
+    rules.bonus ? row('bonus', `BONUS @ ${rules.bonus}% for ${who}`, bonus, `${rules.bonus}% of wages${rules.bonusCeiling ? `, capped at ${rules.bonusCeiling} per month` : ''}`) : null,
+    ...extras,
+    rules.contractorProfit > 0 ? row('contractorProfit', `Contractor Profit @ ${rules.contractorProfit}% ( Excluding GST )`, contractorProfit, `${rules.contractorProfit}% of ${profitParts}`) : null,
+    rules.service > 0 ? row('service', `Service Charge @ ${rules.service}% ( Excluding GST )`, service, `${rules.service}% of ${profitParts} + contractor profit`) : null,
   ].filter(Boolean);
 }
 
@@ -360,12 +403,12 @@ function explanation(source, item, stats, rules, auto, layout = 'inclusive') {
   const who = stats.designation || item.skillCategory || 'Manpower';
   if (layout === 'inclusive') {
     // Rangpo-style: one all-in rate with a short statutory note.
-    if (isMonthly(item)) return `(${who}@${stats.wage.toFixed(2)} Per days) Including all total Statutory Wages`;
-    return `(${who}@${stats.wage.toFixed(2)} Per day) Including all total Statutory Wages`;
+    if (isMonthly(item)) return `(${who}@${stats.wage.toFixed(3)} Per days) Including all total Statutory Wages`;
+    return `(${who}@${stats.wage.toFixed(3)} Per day) Including all total Statutory Wages`;
   }
   // Magarwada-style: name EPF / ESIC / Bonus in the description.
-  if (isMonthly(item)) return `(${who} @${stats.wage.toFixed(2)}= ${Math.round(auto.wages)}/- PM, ${statutoryText(rules, layout)})`;
-  return `(${who} @${stats.wage.toFixed(2)} Per day, ${statutoryText(rules, layout)})`;
+  if (isMonthly(item)) return `(${who} @${stats.wage.toFixed(3)}= ${Math.round(auto.wages)}/- PM, ${statutoryText(rules, layout)})`;
+  return `(${who} @${stats.wage.toFixed(3)} Per day, ${statutoryText(rules, layout)})`;
 }
 
 function fillDescription(description, stats, rules, item) {
@@ -376,7 +419,7 @@ function fillDescription(description, stats, rules, item) {
     .replace(/\{statutory\}/gi, statutoryText(rules, 'statutory'))
     .replace(/\{mandays\}/gi, String(round(stats.manDays)))
     .replace(/\{designation\}/gi, stats.designation || '')
-    .replace(/\{wage\}/gi, stats.wage.toFixed(2))
+    .replace(/\{wage\}/gi, stats.wage.toFixed(3))
     .replace(/\{days\}/gi, String(rules.monthDays))
     .replace(/\{monthly\}/gi, String(Math.round(monthly)))
     .replace(/\{epf\}/gi, String(rules.epf))
@@ -461,13 +504,45 @@ async function loadSetup(location) {
 
 async function locationLines(location, month) {
   const { fromDate, toDate } = monthRange(month);
-  const payroll = await calculatePayroll({ role: 'admin' }, {
+  // With deductions so overtimeWages is filled (same as the wage register) for OT invoice lines.
+  const payroll = await calculatePayrollWithDeductions({ role: 'admin' }, {
     organizationId: String(location.organizationId),
     locationId: String(location._id),
     fromDate,
     toDate,
   });
   return payroll.lines;
+}
+
+/** Payroll OT for one skill — Magarwada-style unplan / overtime line before contractor profit. */
+function overtimeExtrasForSkill(lines, skillCategory) {
+  const wanted = (skillCategory || '').trim().toLowerCase();
+  const group = lines.filter((line) => {
+    if (!(Number(line.overtimeWages) > 0)) return false;
+    if (!wanted) return true;
+    return (line.skillCategory || '').trim().toLowerCase() === wanted;
+  });
+  const amount = roundMoney(group.reduce((sum, line) => sum + (Number(line.overtimeWages) || 0), 0));
+  if (!(amount > 0)) return [];
+  const designation = group.find((line) => line.designation)?.designation || skillCategory || 'Manpower';
+  return [{
+    description: `Unplan Expences / Over time Charge for ${designation}`,
+    unit: 'Month',
+    qty: 1,
+    qtyDecimals: 0,
+    rate: amount,
+    amount,
+    section: 'service',
+    component: '',
+    qtySource: 'manual',
+    skillCategory: skillCategory || '',
+    rateSource: 'fixed',
+    rateDetail: 'Overtime wages from payroll / wage register',
+  }];
+}
+
+function looksLikeOvertimeExtra(item) {
+  return /over\s*time|unplan/i.test(item.description || '');
 }
 
 async function getInvoiceSetup(user, organizationId, locationId) {
@@ -505,9 +580,10 @@ function parseSetupItems(items, autoLabour) {
       unit: text(item.unit, `${label} unit`, 20),
       rateSource,
       explain: item.explain !== false,
-      rate: rateSource === 'fixed' ? round(number(item.rate, `${label} rate`)) : 0,
+      rate: rateSource === 'fixed' ? roundRate(number(item.rate, `${label} rate`)) : 0,
       qtySource,
-      skillCategory: qtySource === 'manual' ? '' : text(item.skillCategory, `${label} skill category`, 60),
+      // Keep skill on manual extras too — OT/unplan folds into that skill’s contractor profit.
+      skillCategory: text(item.skillCategory, `${label} skill category`, 60),
       defaultQty: round(number(item.defaultQty, `${label} quantity`), 3),
       section: SECTIONS.has(item.section) ? item.section : 'service',
       ...billingOf(item, label),
@@ -622,26 +698,31 @@ async function nextRaBillNo(location, setup, excludeId) {
   return last && last.raBillNo >= first ? last.raBillNo + 1 : first;
 }
 
-/** EPF, ESIC, bonus, contractor profit and service charge rows repeat the man-days, so only the wage row counts toward the total quantity. */
-function isLabourQty(item) {
+/**
+ * EPF / ESIC / bonus / profit / OT extras repeat or sit beside wages — only the wage row
+ * (or the whole inclusive labour line) counts toward total quantity.
+ */
+function isLabourQty(item, itemised) {
+  if (itemised) return item.component === 'wage';
   return !item.component || item.component === 'wage';
 }
 
 function computeTotals(items, gstRate) {
   const service = items.filter((item) => item.section === 'service');
   const supply = items.filter((item) => item.section === 'supply');
-  const serviceTotal = round(service.reduce((sum, item) => sum + item.amount, 0));
-  const supplyTotal = round(supply.reduce((sum, item) => sum + item.amount, 0));
-  const grandTotal = round(serviceTotal + supplyTotal);
+  const itemised = service.some((item) => item.component);
+  const serviceTotal = roundMoney(service.reduce((sum, item) => sum + item.amount, 0));
+  const supplyTotal = roundMoney(supply.reduce((sum, item) => sum + item.amount, 0));
+  const grandTotal = roundMoney(serviceTotal + supplyTotal);
   // Worked in paise so an exact half paisa (e.g. 18% of 454599.25 = 81827.865) rounds up instead of drifting down.
   const gstAmount = Math.round(Math.round(serviceTotal * 100) * gstRate / 100) / 100;
   return {
-    serviceQty: round(service.filter(isLabourQty).reduce((sum, item) => sum + item.qty, 0), 3),
+    serviceQty: round(service.filter((item) => isLabourQty(item, itemised)).reduce((sum, item) => sum + item.qty, 0), 3),
     serviceTotal,
     supplyTotal,
     grandTotal,
     gstAmount,
-    netPayable: round(grandTotal + gstAmount),
+    netPayable: roundMoney(grandTotal + gstAmount),
   };
 }
 
@@ -721,7 +802,7 @@ function employeeBreakdown(line) {
     basicPay: line.basicPay || 0,
     dearnessAllowance: line.dearnessAllowance || 0,
     dailySalary: line.dailySalary || 0,
-    salary: round((line.dailySalary || 0) * (line.paidDays || 0)),
+    salary: roundMoney((line.dailySalary || 0) * (line.paidDays || 0)),
   };
 }
 
@@ -747,9 +828,17 @@ function effectiveItems(setup, lines, settings, month) {
   if (setup.autoLabour === false) return typed;
   const qtySource = LABOUR_QTY_SOURCES.has(setup.labourQtyType) ? setup.labourQtyType : labourQtyDefault(settings);
   const generated = defaultItems(categoriesOf(lines), qtySource).filter((item) => item.section === 'service');
+  // Keep typed extras: supply (fixed), relieving %, or fixed OT/unplan on the service part.
   const kept = typed
     .filter((item) => !(item.section !== 'supply' && rateSourceOf(item) === 'auto'))
-    .map((item) => ({ ...item, qtySource: 'manual', rateSource: item.section === 'supply' ? 'fixed' : 'relieving' }));
+    .map((item) => {
+      const source = rateSourceOf(item);
+      return {
+        ...item,
+        qtySource: 'manual',
+        rateSource: item.section === 'supply' ? 'fixed' : (source === 'fixed' ? 'fixed' : 'relieving'),
+      };
+    });
   return [...generated, ...kept];
 }
 
@@ -770,6 +859,36 @@ function quantityOf(item, stats, rules) {
   return item.defaultQty || 0;
 }
 
+function materializeLine(item, lines, rules, layout) {
+  const stats = groupStats(lines, item.skillCategory || '');
+  const qty = quantityOf(item, stats, rules);
+  const source = rateSourceOf(item);
+  const auto = autoRate(item, stats, rules, layout);
+  // Relieving always uses the full inclusive auto rate as its base.
+  const inclusive = autoRate(item, stats, rules, 'inclusive');
+  const rate = source === 'fixed'
+    ? roundRate(item.rate || 0)
+    : source === 'relieving'
+      ? roundRate(inclusive.rate * rules.relieving)
+      : auto.rate;
+  const working = item.explain === false ? '' : explanation(source, item, stats, rules, auto, layout);
+  return {
+    description: [fillDescription(item.description, stats, rules, item), working].filter(Boolean).join('\n'),
+    unit: item.unit || '',
+    qty,
+    qtyDecimals: qtyDecimalsFor(item),
+    rate,
+    amount: roundMoney(qty * rate),
+    section: item.section || 'service',
+    component: '',
+    qtySource: item.qtySource || 'manual',
+    skillCategory: item.skillCategory || '',
+    rateSource: source,
+    rateDetail: rateDetail(source, item, stats, rules, source === 'relieving' ? inclusive : auto),
+    labourLayout: layout,
+  };
+}
+
 function computedItems(setup, lines, settings, month) {
   const charges = resolveChargeFlags(setup, month);
   const rules = rateRules(settings, {
@@ -777,37 +896,49 @@ function computedItems(setup, lines, settings, month) {
     overheadCharge: charges.overheadCharge,
   });
   const layout = labourLayoutOf(setup);
-  return sortedItems(effectiveItems(setup, lines, settings, month).flatMap((item) => {
+  const all = effectiveItems(setup, lines, settings, month);
+
+  if (layout !== 'itemised') {
+    return sortedItems(all.map((item) => materializeLine(item, lines, rules, layout)));
+  }
+
+  const labour = all.filter((item) => rateSourceOf(item) === 'auto' && item.section !== 'supply');
+  const extras = all.filter((item) => !(rateSourceOf(item) === 'auto' && item.section !== 'supply') && item.section !== 'supply');
+  const supply = all.filter((item) => item.section === 'supply');
+  const used = new Set();
+  const serviceRows = [];
+
+  for (const item of labour) {
     const stats = groupStats(lines, item.skillCategory || '');
     const qty = quantityOf(item, stats, rules);
-    const source = rateSourceOf(item);
-    if (layout === 'itemised' && source === 'auto' && item.section !== 'supply' && stats.wage) {
-      return breakupItems(item, fillDescription(item.description, stats, rules, item), stats, rules, qty);
+    if (!stats.wage) {
+      serviceRows.push(materializeLine(item, lines, rules, layout));
+      continue;
     }
-    const auto = autoRate(item, stats, rules, layout);
-    // Relieving always uses the full inclusive auto rate as its base.
-    const inclusive = autoRate(item, stats, rules, 'inclusive');
-    const rate = source === 'fixed'
-      ? item.rate || 0
-      : source === 'relieving'
-        ? round(inclusive.rate * rules.relieving)
-        : auto.rate;
-    const working = item.explain === false ? '' : explanation(source, item, stats, rules, auto, layout);
-    return {
-      description: [fillDescription(item.description, stats, rules, item), working].filter(Boolean).join('\n'),
-      unit: item.unit || '',
+    const matched = extras
+      .map((extra, index) => ({ extra, index }))
+      .filter(({ extra, index }) => !used.has(index) && sameSkill(extra.skillCategory, item.skillCategory));
+    matched.forEach(({ index }) => used.add(index));
+    const payrollOt = overtimeExtrasForSkill(lines, item.skillCategory || '');
+    // Prefer payroll OT; skip typed OT/unplan extras for the same skill so ₹932 is not doubled.
+    const extraRows = matched
+      .map(({ extra }) => materializeLine(extra, lines, rules, layout))
+      .filter((row) => !(payrollOt.length && looksLikeOvertimeExtra(row)));
+    serviceRows.push(...breakupItems(
+      item,
+      fillDescription(item.description, stats, rules, item),
+      stats,
+      rules,
       qty,
-      qtyDecimals: qtyDecimalsFor(item),
-      rate,
-      amount: round(qty * rate),
-      section: item.section || 'service',
-      qtySource: item.qtySource || 'manual',
-      skillCategory: item.skillCategory || '',
-      rateSource: source,
-      rateDetail: rateDetail(source, item, stats, rules, source === 'relieving' ? inclusive : auto),
-      labourLayout: layout,
-    };
-  }));
+      [...extraRows, ...payrollOt],
+    ));
+  }
+
+  extras.forEach((extra, index) => {
+    if (!used.has(index)) serviceRows.push(materializeLine(extra, lines, rules, layout));
+  });
+
+  return [...serviceRows, ...supply.map((item) => materializeLine(item, lines, rules, layout))];
 }
 
 async function previewInvoice(user, organizationId, locationId, query = {}) {
@@ -852,14 +983,14 @@ function parseInvoiceItems(items) {
     const description = text(item?.description, `${label} description`, 300);
     if (!description) throw httpError(400, `${label} needs a description.`);
     const qty = round(number(item.qty, `${label} quantity`), 3);
-    const rate = round(number(item.rate, `${label} rate`));
+    const rate = roundRate(number(item.rate, `${label} rate`));
     return {
       description,
       unit: text(item.unit, `${label} unit`, 20),
       qty,
-      qtyDecimals: Math.min(3, Math.max(0, Math.round(number(item.qtyDecimals, `${label} decimals`, { max: 3, fallback: 2 })))),
+      qtyDecimals: Math.min(3, Math.max(0, Math.round(number(item.qtyDecimals, `${label} decimals`, { max: 3, fallback: 3 })))),
       rate,
-      amount: round(qty * rate),
+      amount: roundMoney(qty * rate),
       section: SECTIONS.has(item.section) ? item.section : 'service',
     };
   }));
@@ -916,7 +1047,7 @@ async function saveInvoice(user, organizationId, locationId, month, input = {}) 
     }
     const alreadyBilled = billed?.rate === item.rate;
     const rate = source.rateSource === 'fixed' || alreadyBilled ? item.rate : source.rate;
-    return { ...item, section: source.section, component: '', rate, amount: round(item.qty * rate) };
+    return { ...item, section: source.section, component: '', rate, amount: roundMoney(item.qty * rate) };
   });
   const gstRate = setup.gstRate ?? 18;
 

@@ -252,7 +252,9 @@ export async function exportInvoiceExcel(invoice: InvoiceDocument) {
 			cell.border = border;
 			cell.alignment = { horizontal: column === 2 ? 'left' : column === 6 ? 'right' : 'center', vertical: 'middle', wrapText: column === 2 };
 			if (column === 4 && item.qty !== '') cell.numFmt = item.qty.includes('.') ? `0.${'0'.repeat(item.qty.split('.')[1].length)}` : '0';
-			if (column === 5 || column === 6) cell.numFmt = '0.00';
+			// Rates 3 dp; amounts / totals in paise (2 dp) like the printed Magarwada bill.
+			if (column === 5) cell.numFmt = '0.000';
+			if (column === 6) cell.numFmt = '0.00';
 		});
 	});
 

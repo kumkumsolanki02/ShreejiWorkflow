@@ -76,7 +76,12 @@ const QTY_SOURCES: { value: QtySource; label: string }[] = [
 const RATE_SOURCES: { value: RateSource; label: string }[] = [
 	{ value: 'auto', label: 'Rate: auto from wages + statutory' },
 	{ value: 'relieving', label: 'Rate: relieving % of auto rate' },
-	{ value: 'fixed', label: 'Rate: fixed amount (supply only)' },
+	{ value: 'fixed', label: 'Rate: fixed amount' },
+];
+
+const EXTRA_RATE_SOURCES: { value: RateSource; label: string }[] = [
+	{ value: 'relieving', label: 'Relieving % of labour rate' },
+	{ value: 'fixed', label: 'Fixed amount (OT / unplan)' },
 ];
 
 const EMPTY_ITEM: InvoiceSetupItem = { description: '', unit: 'MND', rateSource: 'auto', explain: true, rate: 0, qtySource: 'mandays', skillCategory: '', defaultQty: 0, section: 'service', frequency: 'monthly', billMonth: '' };
@@ -107,7 +112,7 @@ function toInput(setup: InvoiceSetup): InvoiceSetupInput {
 		labourLayout: setup.labourLayout || (setup.rateBreakup === false ? 'inclusive' : 'itemised'),
 		rateBreakup: (setup.labourLayout || (setup.rateBreakup === false ? 'inclusive' : 'itemised')) === 'itemised',
 		labourQtyType: setup.labourQtyType ?? '',
-		items: setup.items.map((item) => ({ ...item, frequency: item.frequency ?? 'monthly', billMonth: item.billMonth ?? '', rateSource: item.rateSource === 'fixed' && item.section !== 'supply' ? 'auto' : item.rateSource })),
+		items: setup.items.map((item) => ({ ...item, frequency: item.frequency ?? 'monthly', billMonth: item.billMonth ?? '' })),
 	};
 }
 
@@ -134,9 +139,10 @@ function isAutoLabour(item: InvoiceSetupItem) {
 	return item.section !== 'supply' && item.rateSource === 'auto';
 }
 
-/** With auto labour on, extra labour lines are relieving charges and supply lines carry a typed rate. */
-function extraRateSource(section: InvoiceSetupItem['section']): RateSource {
-	return section === 'supply' ? 'fixed' : 'relieving';
+/** With auto labour on, supply is fixed; labour extras default to relieving (OT/unplan can be set to fixed). */
+function extraRateSource(section: InvoiceSetupItem['section'], current?: RateSource): RateSource {
+	if (section === 'supply') return 'fixed';
+	return current === 'fixed' ? 'fixed' : 'relieving';
 }
 
 function autoHelp(value: string, fallback: string, source: string) {
@@ -186,7 +192,11 @@ function InvoiceSetupDialog({ isOpen, organizationId, locationId, setup, skillCa
 		setError('');
 		try {
 			const items = values.autoLabour
-				? values.items.map((item) => (isAutoLabour(item) ? item : { ...item, qtySource: 'manual' as QtySource, skillCategory: '', rateSource: extraRateSource(item.section) }))
+				? values.items.map((item) => (isAutoLabour(item) ? item : {
+					...item,
+					qtySource: 'manual' as QtySource,
+					rateSource: extraRateSource(item.section, item.rateSource),
+				}))
 				: values.items;
 			onSaved(await saveInvoiceSetup(organizationId, locationId, { ...values, items }));
 		} catch (saveError) {
@@ -349,7 +359,7 @@ function InvoiceSetupDialog({ isOpen, organizationId, locationId, setup, skillCa
 									{autoLabourLines.length ? autoLabourLines.map((line, index) => (
 										<Flex key={index} justify="space-between" gap={3} px={3} py={2} bg="white" borderRadius="md" fontSize="sm">
 											<Text color="slate.800" whiteSpace="pre-line" noOfLines={2}>{line.description}</Text>
-											<Text flexShrink={0} color="slate.600">{line.qty} {line.unit} × ₹{line.rate.toFixed(2)}</Text>
+											<Text flexShrink={0} color="slate.600">{line.qty} {line.unit} × ₹{line.rate.toFixed(3)}</Text>
 										</Flex>
 									)) : <Text fontSize="xs" color="slate.500">No employees with attendance this month yet.</Text>}
 									<Text fontSize="xs" color="slate.500">Changing the quantity type applies to every labour line here. Save setup to recalculate.</Text>
@@ -360,18 +370,19 @@ function InvoiceSetupDialog({ isOpen, organizationId, locationId, setup, skillCa
 						<Box>
 							<Flex justify="space-between" align="center" mb={2}>
 								<Box>
-									<Text fontWeight="700" color="slate.900">{values.autoLabour ? 'Extra lines (relieving charge, supply items)' : 'Invoice lines'}</Text>
+									<Text fontWeight="700" color="slate.900">{values.autoLabour ? 'Extra lines (OT / unplan, relieving, supply)' : 'Invoice lines'}</Text>
 									<Text fontSize="xs" color="slate.500">Service lines are taxed and totalled as the service part. Supply lines (reimbursements, uniforms) come after it.</Text>
 									<Text fontSize="xs" color="slate.500">
 										Auto rate = employees' daily wage (× paid days for Month lines) + EPF, ESIC, bonus
 										{values.overheadCharge ? ', overhead / contractor profit' : ''}
 										{values.serviceCharge ? ' and service charge' : ''}
 										{(values.overheadCharge || values.serviceCharge) ? ' from Settings → Invoice' : ''}.
+										OT / unplan fixed lines: pick the skill category so their amount is totalled into that skill’s contractor profit (Magarwada-style).
 										In the description, {'{count}'} {'{category}'} {'{designation}'} {'{wage}'} {'{days}'} {'{mandays}'} {'{monthly}'} {'{statutory}'} are filled from data,
 										e.g. "{'{count}'} no. {'{category}'} manpower @{'{wage}'} X {'{days}'} days".
 									</Text>
 								</Box>
-								<ActionButton size="sm" tone="neutral" leftIcon={<AddIcon boxSize={2.5} />} onClick={() => setField('items', [...values.items, values.autoLabour ? { ...EMPTY_ITEM, unit: 'No', section: 'supply', rateSource: 'fixed', qtySource: 'manual', explain: false } : { ...EMPTY_ITEM }])}>
+												<ActionButton size="sm" tone="neutral" leftIcon={<AddIcon boxSize={2.5} />} onClick={() => setField('items', [...values.items, values.autoLabour ? { ...EMPTY_ITEM, unit: 'Month', section: 'service', rateSource: 'fixed', qtySource: 'manual', explain: false, defaultQty: 1 } : { ...EMPTY_ITEM }])}>
 									Add line
 								</ActionButton>
 							</Flex>
@@ -396,23 +407,27 @@ function InvoiceSetupDialog({ isOpen, organizationId, locationId, setup, skillCa
 														value={item.section}
 														onChange={(event) => {
 															const section = event.target.value as InvoiceSetupItem['section'];
-															if (values.autoLabour) setItem(index, { section, rateSource: extraRateSource(section), explain: false });
-															else setItem(index, { section, ...(section === 'service' && item.rateSource === 'fixed' ? { rateSource: 'auto' as RateSource } : {}) });
+															if (values.autoLabour) setItem(index, { section, rateSource: extraRateSource(section, item.rateSource), explain: false });
+															else setItem(index, { section });
 														}}
 													>
-														<option value="service">{values.autoLabour ? 'Labour (relieving charge)' : 'Labour (service part)'}</option>
+														<option value="service">{values.autoLabour ? 'Labour (OT / relieving)' : 'Labour (service part)'}</option>
 														<option value="supply">Supply item</option>
 													</Select>
 													<Input {...smallField} aria-label="Unit" placeholder="Unit (MND, Month, No)" maxLength={20} value={item.unit} onChange={(event) => setItem(index, { unit: event.target.value })} />
-													{values.autoLabour ? null : (
+													{values.autoLabour && item.section === 'service' ? (
+														<Select {...smallField} aria-label="Rate from" value={item.rateSource === 'fixed' ? 'fixed' : 'relieving'} onChange={(event) => setItem(index, { rateSource: event.target.value as RateSource })}>
+															{EXTRA_RATE_SOURCES.map((source) => <option key={source.value} value={source.value}>{source.label}</option>)}
+														</Select>
+													) : values.autoLabour ? null : (
 														<Select {...smallField} aria-label="Rate from" value={item.rateSource} onChange={(event) => setItem(index, { rateSource: event.target.value as RateSource })}>
-															{RATE_SOURCES.filter((source) => source.value !== 'fixed' || item.section === 'supply').map((source) => <option key={source.value} value={source.value}>{source.label}</option>)}
+															{RATE_SOURCES.map((source) => <option key={source.value} value={source.value}>{source.label}</option>)}
 														</Select>
 													)}
-													{(values.autoLabour ? item.section === 'supply' : item.rateSource === 'fixed' && item.section === 'supply') ? (
-														<Input {...smallField} aria-label="Rate" type="number" min={0} step="0.01" placeholder="Rate" value={item.rate || ''} onChange={(event) => setItem(index, { rate: Number(event.target.value) })} />
+													{(item.section === 'supply' || item.rateSource === 'fixed') ? (
+														<Input {...smallField} aria-label="Rate" type="number" min={0} step="0.001" placeholder="Rate" value={item.rate || ''} onChange={(event) => setItem(index, { rate: Number(event.target.value) })} />
 													) : values.autoLabour ? (
-														<Text alignSelf="center" fontSize="xs" color="slate.600">Rate: relieving % of labour rate</Text>
+														<Text alignSelf="center" fontSize="xs" color="slate.600">Relieving % from Settings</Text>
 													) : null}
 													{values.autoLabour ? null : (
 														<Box gridColumn={{ base: 'span 2', md: 'span 2' }}>
@@ -423,12 +438,18 @@ function InvoiceSetupDialog({ isOpen, organizationId, locationId, setup, skillCa
 													)}
 													{values.autoLabour || item.qtySource === 'manual' ? (
 														<Input {...smallField} aria-label="Quantity" type="number" min={0} step="0.001" placeholder="Qty" value={item.defaultQty || ''} onChange={(event) => setItem(index, { defaultQty: Number(event.target.value) })} />
-													) : (
+													) : null}
+													{values.autoLabour && item.section === 'service' ? (
+														<Select {...smallField} aria-label="Skill category" value={item.skillCategory} onChange={(event) => setItem(index, { skillCategory: event.target.value })}>
+															<option value="">No skill (standalone line)</option>
+															{categories.map((category) => <option key={category} value={category}>{category}</option>)}
+														</Select>
+													) : !values.autoLabour && item.qtySource !== 'manual' ? (
 														<Select {...smallField} aria-label="Skill category" value={item.skillCategory} onChange={(event) => setItem(index, { skillCategory: event.target.value })}>
 															<option value="">All employees</option>
 															{categories.map((category) => <option key={category} value={category}>{category}</option>)}
 														</Select>
-													)}
+													) : null}
 												</SimpleGrid>
 												<HStack spacing={2} flexWrap="wrap">
 													<Select {...smallField} w={{ base: 'full', md: '220px' }} aria-label="How often" value={item.frequency} onChange={(event) => setItem(index, billingPatch(event.target.value as BillingFrequency))}>

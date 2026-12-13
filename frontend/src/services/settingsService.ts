@@ -77,6 +77,7 @@ export type InvoiceSettings = {
 	startNumber: string;
 	epfRate: string;
 	esicRate: string;
+	esicWageCeiling: string;
 	bonusRate: string;
 	bonusWageCeiling: string;
 	epfWageCeiling: string;
@@ -171,7 +172,7 @@ export const WAGE_REGISTER_DEFAULTS: WageRegisterSettings = {
 	esiRate: '0.75',
 	esiWageCeiling: '21000',
 	overtimeHoursPerDay: '8',
-	overtimeRateMultiplier: '2',
+	overtimeRateMultiplier: '1',
 	signatoryCompany: 'FOR:-SHREEJI CARETAKER COMPANY',
 	ratesEffectiveFrom: '',
 	signatoryTitle: 'Proprietor / Manager',
@@ -208,6 +209,7 @@ export const INVOICE_DEFAULTS: InvoiceSettings = {
 	startNumber: '1',
 	epfRate: '13',
 	esicRate: '3.25',
+	esicWageCeiling: '21000',
 	bonusRate: '8.33',
 	bonusWageCeiling: '21000',
 	epfWageCeiling: '0',

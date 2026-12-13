@@ -42,6 +42,7 @@ const TEST_MONTHS = ['2023-12', '2024-03', '2024-05', '2024-10', '2025-01', '202
 const results = [];
 let section = '';
 const r2 = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+const r3 = (value) => Math.round((Number(value) + Number.EPSILON) * 1000) / 1000;
 const pad = (value) => String(value).padStart(2, '0');
 
 function check(name, ok, detail = '') {
@@ -276,18 +277,18 @@ async function testInvoices(model, admin) {
       categories.forEach((category, index) => {
         const group = working.filter((row) => row.employee.skillCategory === category);
         const manDays = group.reduce((sum, row) => sum + row.paid, 0);
-        const wage = r2(group.reduce((sum, row) => sum + row.daily * row.paid, 0) / manDays);
+        const wage = r3(group.reduce((sum, row) => sum + row.daily * row.paid, 0) / manDays);
         const monthly = labour[index]?.qtySource !== 'mandays';
-        const rate = r2(wage * (monthly ? 26 : 1) * (1 + loading) * (1 + rules.contractorProfitRate / 100) * (1 + rules.serviceChargeRate / 100));
+        const rate = r3(wage * (monthly ? 26 : 1) * (1 + loading) * (1 + rules.contractorProfitRate / 100) * (1 + rules.serviceChargeRate / 100));
         if (!labour[index] || !near(labour[index].rate, rate)) errors.push(`${category}: ${labour[index]?.rate} ≠ ${rate}`);
       });
       check(`${tag}: labour rate = day-priced wage × (1 + EPF + ESIC + bonus) × (1 + contractor profit) × (1 + service)`, errors.length === 0 && labour.length === categories.length, errors.join('; ') || `${labour.length} lines for ${categories.length} categories`);
       const relieving = preview.data.items.find((item) => item.rateSource === 'relieving');
       if (relieving && working.length) {
         const manDays = working.reduce((sum, row) => sum + row.paid, 0);
-        const wageAll = r2(working.reduce((sum, row) => sum + row.daily * row.paid, 0) / manDays);
-        const perDay = r2(wageAll * (1 + loading) * (1 + rules.contractorProfitRate / 100) * (1 + rules.serviceChargeRate / 100));
-        const want = r2(perDay * rules.relievingRate / 100);
+        const wageAll = r3(working.reduce((sum, row) => sum + row.daily * row.paid, 0) / manDays);
+        const perDay = r3(wageAll * (1 + loading) * (1 + rules.contractorProfitRate / 100) * (1 + rules.serviceChargeRate / 100));
+        const want = r3(perDay * rules.relievingRate / 100);
         check(`${tag}: relieving charge = ${rules.relievingRate}% of the month's per-day rate`, near(relieving.rate, want, 0.02), `${relieving.rate} vs ${want}`);
       }
       const yearly = preview.data.items.find((item) => item.description.startsWith('Annual tools'));

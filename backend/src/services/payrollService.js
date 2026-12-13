@@ -431,7 +431,7 @@ function wageRates(settings) {
     esiRate: rate(settings, 'esiRate'),
     esiWageCeiling: rate(settings, 'esiWageCeiling'),
     overtimeHoursPerDay: rate(settings, 'overtimeHoursPerDay') || 8,
-    overtimeRateMultiplier: String(settings.overtimeRateMultiplier ?? '').trim() === '' ? 2 : rate(settings, 'overtimeRateMultiplier'),
+    overtimeRateMultiplier: String(settings.overtimeRateMultiplier ?? '').trim() === '' ? 1 : rate(settings, 'overtimeRateMultiplier'),
   };
 }
 
@@ -452,7 +452,7 @@ function wageRegisterRow(line, rates) {
   const wages = round2(dailyWage * workingDays);
   const overtimeHours = Number(line.overtimeHours) || 0;
   const hoursPerDay = rates.overtimeHoursPerDay > 0 ? rates.overtimeHoursPerDay : 8;
-  const multiplier = rates.overtimeRateMultiplier ?? 2;
+  const multiplier = rates.overtimeRateMultiplier ?? 1;
   const overtimeRate = round2((dailyWage / hoursPerDay) * multiplier);
   const overtimeWages = round2(overtimeHours * overtimeRate);
   const bonusBase = rates.bonusWageCeiling > 0 ? Math.min(wages, rates.bonusWageCeiling) : wages;

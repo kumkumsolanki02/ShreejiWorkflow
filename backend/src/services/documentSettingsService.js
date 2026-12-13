@@ -7,7 +7,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 /** Values that price an invoice or a wage register; earlier values are kept so old months use old rates. */
 const RATE_FIELDS = {
-	invoice: ['epfRate', 'epfWageCeiling', 'esicRate', 'bonusRate', 'bonusWageCeiling', 'contractorProfitRate', 'serviceChargeRate', 'relievingRate', 'monthDays'],
+	invoice: ['epfRate', 'epfWageCeiling', 'esicRate', 'esicWageCeiling', 'bonusRate', 'bonusWageCeiling', 'contractorProfitRate', 'serviceChargeRate', 'relievingRate', 'monthDays'],
 	wageRegister: ['bonusRate', 'bonusWageCeiling', 'epfRate', 'epfWageCeiling', 'esiRate', 'esiWageCeiling', 'overtimeHoursPerDay', 'overtimeRateMultiplier'],
 };
 
@@ -59,7 +59,7 @@ const DOCUMENT_FIELDS = {
 		esiRate: { label: 'ESI rate (%)', max: 10, number: { min: 0, max: 100 }, required: true, default: '0.75' },
 		esiWageCeiling: { label: 'ESI wage ceiling', max: 12, number: { min: 0, max: 10000000 }, default: '21000' },
 		overtimeHoursPerDay: { label: 'Normal working hours in a day', max: 5, number: { min: 1, max: 24 }, blankUsesDefault: true, default: '8' },
-		overtimeRateMultiplier: { label: 'Overtime rate (times the hourly wage)', max: 5, number: { min: 0, max: 10 }, blankUsesDefault: true, default: '2' },
+		overtimeRateMultiplier: { label: 'Overtime rate (times the hourly wage)', max: 5, number: { min: 0, max: 10 }, blankUsesDefault: true, default: '1' },
 		ratesEffectiveFrom: { label: 'Rates effective from', max: 7, month: true, default: '' },
 		signatoryCompany: { label: 'Signatory company line', max: 120, default: 'FOR:-SHREEJI CARETAKER COMPANY' },
 		signatoryTitle: { label: 'Signatory title', max: 60, default: 'Proprietor / Manager' },
@@ -108,6 +108,7 @@ const DOCUMENT_FIELDS = {
 		startNumber: { label: 'First invoice number of the year', max: 8, number: { min: 1, max: 9999999 }, default: '1' },
 		epfRate: { label: 'EPF on wages (%)', max: 10, number: { min: 0, max: 100 }, default: '13' },
 		esicRate: { label: 'ESIC on wages (%)', max: 10, number: { min: 0, max: 100 }, default: '3.25' },
+		esicWageCeiling: { label: 'ESIC wage ceiling per month', max: 12, number: { min: 0, max: 10000000 }, blankUsesDefault: true, default: '21000' },
 		bonusRate: { label: 'Bonus on wages (%)', max: 10, number: { min: 0, max: 100 }, default: '8.33' },
 		bonusWageCeiling: { label: 'Bonus wage ceiling per month', max: 12, number: { min: 0, max: 10000000 }, blankUsesDefault: true, default: '21000' },
 		epfWageCeiling: { label: 'EPF wage ceiling per month', max: 12, number: { min: 0, max: 10000000 }, blankUsesDefault: true, default: '0' },

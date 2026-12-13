@@ -36,13 +36,18 @@ export type InvoiceSummaryRow = { label: string; amount: string; isFinal: boolea
 
 export const TABLE_HEADINGS = ['S.NO.', 'DESCRIPTION OF WORK', 'UNIT', 'QTY.', 'RATE', 'AMOUNT'];
 
-function round(value: number, decimals = 2) {
+/** Rates: 3 dp. Amounts / totals: 2 dp (paise) — matches Magarwada printed bills. */
+function round(value: number, decimals = 3) {
 	const factor = 10 ** decimals;
 	return Math.round((value + Number.EPSILON) * factor) / factor;
 }
 
 export function money(value: number) {
-	return round(value).toFixed(2);
+	return round(value, 2).toFixed(2);
+}
+
+export function moneyRate(value: number) {
+	return round(value, 3).toFixed(3);
 }
 
 export function quantity(value: number, decimals: number) {
@@ -56,32 +61,34 @@ export function dmy(value: string) {
 }
 
 export function amountInWords(value: number) {
-	const total = round(value);
+	const total = round(value, 2);
 	const rupees = Math.floor(total);
 	const paise = Math.round((total - rupees) * 100);
 	return `${rupeesInWords(rupees)} Rupees${paise ? ` & ${rupeesInWords(paise)} Paise` : ''} Only`;
 }
 
-/** EPF, ESIC, bonus, overhead and service charge rows repeat the man-days, so only the wage row counts toward the total quantity. */
-function isLabourQty(item: InvoiceItem) {
+/** Itemised: only the wage row. Inclusive: the labour line itself (no component). */
+function isLabourQty(item: InvoiceItem, itemised: boolean) {
+	if (itemised) return item.component === 'wage';
 	return !item.component || item.component === 'wage';
 }
 
 export function computeTotals(items: InvoiceItem[], gstRate: number): InvoiceTotals {
 	const service = items.filter((item) => item.section === 'service');
 	const supply = items.filter((item) => item.section === 'supply');
-	const serviceTotal = round(service.reduce((sum, item) => sum + item.amount, 0));
-	const supplyTotal = round(supply.reduce((sum, item) => sum + item.amount, 0));
-	const grandTotal = round(serviceTotal + supplyTotal);
+	const itemised = service.some((item) => item.component);
+	const serviceTotal = round(service.reduce((sum, item) => sum + item.amount, 0), 2);
+	const supplyTotal = round(supply.reduce((sum, item) => sum + item.amount, 0), 2);
+	const grandTotal = round(serviceTotal + supplyTotal, 2);
 	// Worked in paise so an exact half paisa (e.g. 18% of 454599.25 = 81827.865) rounds up instead of drifting down.
 	const gstAmount = Math.round((Math.round(serviceTotal * 100) * gstRate) / 100) / 100;
 	return {
-		serviceQty: round(service.filter(isLabourQty).reduce((sum, item) => sum + item.qty, 0), 3),
+		serviceQty: round(service.filter((item) => isLabourQty(item, itemised)).reduce((sum, item) => sum + item.qty, 0), 3),
 		serviceTotal,
 		supplyTotal,
 		grandTotal,
 		gstAmount,
-		netPayable: round(grandTotal + gstAmount),
+		netPayable: round(grandTotal + gstAmount, 2),
 	};
 }
 
@@ -109,7 +116,7 @@ export function tableRows(doc: InvoiceDocument) {
 		description: item.description,
 		unit: item.unit,
 		qty: quantity(item.qty, item.qtyDecimals),
-		rate: money(item.rate),
+		rate: moneyRate(item.rate),
 		amount: money(item.amount),
 		isTotal: false,
 		isBold: item.component === 'wage',
@@ -117,7 +124,7 @@ export function tableRows(doc: InvoiceDocument) {
 	const itemised = service.some((item) => item.component);
 	const rows = service.map((item, index) => itemRow(item, index + 1));
 	const totalSerial = service.length + 1;
-	const qtyDecimals = Math.max(0, ...service.filter(isLabourQty).map((item) => item.qtyDecimals));
+	const qtyDecimals = Math.max(0, ...service.filter((item) => isLabourQty(item, itemised)).map((item) => item.qtyDecimals));
 	rows.push({
 		serial: String(totalSerial),
 		description: itemised ? `Total Wages Service GST Part ( S.No. 1 To ${service.length} )` : `Grand Total Service Part S.No. 1 to ${service.length}`,
