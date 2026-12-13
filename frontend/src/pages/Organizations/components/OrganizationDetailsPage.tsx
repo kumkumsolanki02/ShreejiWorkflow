@@ -65,7 +65,11 @@ function OrganizationDetailsPage({ organization, isLoading, onBack, onEdit, loca
     {
       key: 'designation',
       header: 'Designation',
-      render: (location) => <Text color="slate.700" textTransform="capitalize">{location.designation}</Text>,
+      render: (location) => (
+        <Text color="slate.700" textTransform="capitalize">
+          {(location.designations?.length ? location.designations.join(', ') : location.designation) || '—'}
+        </Text>
+      ),
     },
     {
       key: 'po',
@@ -148,7 +152,7 @@ function OrganizationDetailsPage({ organization, isLoading, onBack, onEdit, loca
                 <Box minW={0}>
                   <Text fontSize="xs" color="slate.500">Designation · PO number</Text>
                   <Text fontSize="sm" fontWeight="600" color="slate.800" noOfLines={1} textTransform="capitalize">
-                    {location.designation || '—'}
+                    {(location.designations?.length ? location.designations.join(', ') : location.designation) || '—'}
                     <Text as="span" color={location.opNumber ? 'slate.800' : 'slate.400'} fontFamily={location.opNumber ? 'mono' : undefined} textTransform="none">
                       {'  ·  '}{location.opNumber || 'No PO'}
                     </Text>

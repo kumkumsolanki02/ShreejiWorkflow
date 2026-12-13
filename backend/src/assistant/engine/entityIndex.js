@@ -65,6 +65,7 @@ async function refreshEntityIndex(force = false) {
       name: location.name || '',
       address: location.address || '',
       designation: location.designation || '',
+      designations: Array.isArray(location.designations) ? location.designations : (location.designation ? [location.designation] : []),
       status: location.status || 'active',
       keys: uniqueKeys([
         location.name,

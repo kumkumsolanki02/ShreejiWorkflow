@@ -87,11 +87,12 @@ export type EmployeeImportResult = {
   failed: { row: number; name: string; message: string }[];
 };
 
-export async function importEmployees(file: File, organizationId?: string) {
+export async function importEmployees(file: File, organizationId?: string, locationId?: string) {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('timeZone', timeZone());
   if (organizationId) formData.append('organizationId', organizationId);
+  if (locationId) formData.append('locationId', locationId);
   const { data } = await api.post<EmployeeImportResult>('/employees/import', formData);
   return data;
 }

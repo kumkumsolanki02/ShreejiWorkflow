@@ -8,6 +8,7 @@ const { currentDateInTimeZone } = require('./attendanceService');
 const { calculatePayroll } = require('./payrollService');
 
 const { httpError } = require('../utils/httpError');
+const { employeeMatchesLocationDesignation, formatDesignationList } = require('../utils/locationPosts');
 
 const DEFAULT_PERIOD_DAYS = 30;
 const MAX_PERIOD_DAYS = 366;
@@ -106,13 +107,13 @@ async function locationBreakdown(organizationId, today, fromDate, toDate) {
 
 	const locationFor = (employee) => locations.find((location) => (
 		String(location._id) === String(employee.locationId)
-		&& String(location.designation || '').toLowerCase() === String(employee.designation || '').toLowerCase()
+		&& employeeMatchesLocationDesignation(employee.designation, location)
 	));
 	const sites = locations.map((location) => ({
 		id: String(location._id),
 		name: location.workName,
 		place: location.name,
-		designation: location.designation,
+		designation: formatDesignationList(location) || location.designation,
 		status: location.status,
 		employees: 0,
 		today: { ...emptyCounts(), notMarked: 0 },

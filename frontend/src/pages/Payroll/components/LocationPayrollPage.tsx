@@ -142,10 +142,10 @@ function registerColumns(register: WageRegisterResponse, onSaveOvertime: Overtim
 				? <Text color="slate.700" whiteSpace="nowrap" title={`${row.overtimeHours} hrs × ${rupees(row.overtimeRate, 2)}`}>{rupees(row.overtimeWages, 2)}</Text>
 				: <Text color="slate.400">—</Text>),
 		},
-		{ key: 'bonus', header: `Bonus ${bonusRate}%`, align: 'right', hideBelow: 'lg', render: (row) => amount(row.bonus, 2) },
+		{ key: 'bonus', header: `Bonus ${bonusRate}%`, align: 'right', render: (row) => amount(row.bonus, 2) },
 		{ key: 'totalWages', header: 'Total wages', align: 'right', hideBelow: 'md', render: (row) => amount(row.totalWages, 2) },
-		{ key: 'epf', header: `EPF ${epfRate}%`, align: 'right', hideBelow: 'lg', render: (row) => <Text color="red.500" whiteSpace="nowrap">{row.epf ? `− ${rupees(row.epf)}` : '—'}</Text> },
-		{ key: 'esi', header: `ESI ${esiRate}%`, align: 'right', hideBelow: 'lg', render: (row) => <Text color="red.500" whiteSpace="nowrap">{row.esi ? `− ${rupees(row.esi)}` : '—'}</Text> },
+		{ key: 'epf', header: `EPF ${epfRate}%`, align: 'right', render: (row) => <Text color="red.500" whiteSpace="nowrap">{row.epf ? `− ${rupees(row.epf)}` : '—'}</Text> },
+		{ key: 'esi', header: `ESI ${esiRate}%`, align: 'right', render: (row) => <Text color="red.500" whiteSpace="nowrap">{row.esi ? `− ${rupees(row.esi)}` : '—'}</Text> },
 		{ key: 'grossPayment', header: 'Net payment', align: 'right', render: (row) => <Text fontWeight="800" color="slate.900" whiteSpace="nowrap">{rupees(row.grossPayment)}</Text> },
 	];
 }
@@ -225,7 +225,9 @@ function LocationPayrollPage({ organizationId, locationId }: LocationPayrollPage
 	const totals = register?.totals;
 	const hasRows = Boolean(totals && totals.employees > 0);
 	const canExport = hasRows && !isLoading && !loadError && !exporting;
-	const noDeductions = hasRows && totals?.epf === 0 && totals?.esi === 0;
+	const noAttendanceDays = hasRows && (totals?.workingDays ?? 0) === 0;
+	const hasPayableWages = (totals?.wages ?? 0) > 0;
+	const noDeductions = hasRows && hasPayableWages && totals?.epf === 0 && totals?.esi === 0;
 	const missingWage = register?.rows.some((row) => row.dailyWage === 0) ?? false;
 
 	return (
@@ -316,8 +318,14 @@ function LocationPayrollPage({ organizationId, locationId }: LocationPayrollPage
 					</Stack>
 				) : (
 					<Box>
-						{noDeductions || missingWage ? (
+						{noAttendanceDays || noDeductions || missingWage ? (
 							<Stack px={{ base: 4, md: 5 }} pt={4} spacing={2}>
+								{noAttendanceDays ? (
+									<Alert status="warning" borderRadius="md" fontSize="sm">
+										<AlertIcon />
+										No attendance days in this month, so wages, bonus, EPF and ESI are ₹0. Mark attendance for this month first (Bonus/EPF use regular wages; ESI also counts overtime).
+									</Alert>
+								) : null}
 								{missingWage ? (
 									<Alert status="warning" borderRadius="md" fontSize="sm">
 										<AlertIcon />

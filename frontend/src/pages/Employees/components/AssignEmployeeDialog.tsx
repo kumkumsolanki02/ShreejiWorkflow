@@ -38,6 +38,7 @@ type AssignEmployeeDialogProps = {
   organizationId?: string;
   locationId?: string;
   locationDesignation?: string;
+  locationDesignations?: string[];
   onClose: () => void;
   onAssign: (employeeIds: string[], joiningDate?: string) => Promise<boolean>;
 };
@@ -53,9 +54,13 @@ function AssignEmployeeDialog({
   organizationId,
   locationId,
   locationDesignation,
+  locationDesignations,
   onClose,
   onAssign,
 }: AssignEmployeeDialogProps) {
+  const designationLabel = locationDesignations?.length
+    ? locationDesignations.join(', ')
+    : locationDesignation || '';
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [search, setSearch] = useState('');
   const [selectedEmployees, setSelectedEmployees] = useState<Employee[]>([]);
@@ -83,7 +88,10 @@ function AssignEmployeeDialog({
       ...(organizationId ? { organizationId } : {}),
       ...(locationId ? { availableForLocationId: locationId } : { unassigned: true }),
       activeOnly: true,
-      ...(locationDesignation ? { designation: locationDesignation.toLowerCase() } : {}),
+      // Single designation only — multi is handled by availableForLocationId on the server.
+      ...(!locationId && locationDesignation ? { designation: locationDesignation.toLowerCase() } : {}),
+      ...(locationId && locationDesignations?.length === 1 ? { designation: locationDesignations[0].toLowerCase() } : {}),
+      ...(locationId && !locationDesignations?.length && locationDesignation ? { designation: locationDesignation.toLowerCase() } : {}),
     };
     void listEmployees(params, controller.signal)
       .then((result) => {
@@ -104,7 +112,7 @@ function AssignEmployeeDialog({
       isActive = false;
       controller.abort();
     };
-  }, [isOpen, locationDesignation, locationId, organizationId, page, search]);
+  }, [isOpen, locationDesignation, locationDesignations, locationId, organizationId, page, search]);
 
   useEffect(() => {
     if (isOpen) setJoiningDate(localDateString(new Date()));
@@ -156,7 +164,7 @@ function AssignEmployeeDialog({
         <ModalCloseButton top={5} right={5} borderRadius="md" isDisabled={isSaving} />
         <ModalBody pt={0} pb={6} px={{ base: 4, md: 6 }}>
           <Text mb={5} fontSize="sm" color="slate.500">
-            Select available {locationDesignation ? `${locationDesignation} ` : ''}employees to add to {organizationName}.
+            Select available {designationLabel ? `${designationLabel} ` : ''}employees to add to {organizationName}.
           </Text>
           <Stack spacing={4}>
             {locationId ? (

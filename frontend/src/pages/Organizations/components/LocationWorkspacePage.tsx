@@ -47,7 +47,12 @@ function LocationWorkspacePage({ organization, location, onBack }: LocationWorks
 						<>
 							<HeaderDetail icon={<BuildingIcon boxSize={3.5} />} label="Organization" value={organization.organizationName} />
 							<HeaderDetail icon={<Text as="span" fontSize="lg" fontWeight="700" lineHeight="1">#</Text>} label="PO number" value={location.opNumber} />
-							<HeaderDetail icon={<PeopleIcon boxSize={3.5} />} label="Designation" value={location.designation} capitalize />
+							<HeaderDetail
+								icon={<PeopleIcon boxSize={3.5} />}
+								label="Designations"
+								value={(location.designations?.length ? location.designations.join(', ') : location.designation) || '—'}
+								capitalize
+							/>
 							<HeaderDetail icon={<MapPinIcon boxSize={3.5} />} label="Address" value={locationAddress} />
 						</>
 					)}

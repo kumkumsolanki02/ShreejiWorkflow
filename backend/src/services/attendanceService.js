@@ -9,6 +9,7 @@ const { ATTENDANCE_STATUSES, MAX_MONTH_WORKING_DAYS, PAID_DAY_VALUE, STATUS_CODE
 const { canMarkAttendanceOn, countsAttendanceOn, hasJoinedBy, isSunday } = require('../utils/employeeStatus');
 const { httpError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/validation');
+const { employeeDesignationMongoFilter } = require('../utils/locationPosts');
 const {
   extractRowsFromFile,
   extractSheetSource,
@@ -77,7 +78,7 @@ async function getLocationEmployeeIds(locationId, organizationId) {
   return Employee.find({
     organizationId,
     locationId,
-    designation: new RegExp(`^${escapeRegex(location.designation)}$`, 'i'),
+    ...employeeDesignationMongoFilter(location),
   }).distinct('_id');
 }
 
@@ -594,6 +595,7 @@ async function bulkMarkAttendance(user, input = {}) {
   const today = currentDateInTimeZone(input.timeZone || 'UTC');
   let skippedInvalid = 0;
   let skippedBlocked = 0;
+  let skippedNotJoined = 0;
 
   for (const entry of entries) {
     const employeeId = String(entry?.employeeId || '');
@@ -605,7 +607,7 @@ async function bulkMarkAttendance(user, input = {}) {
       continue;
     }
     if (!hasJoinedBy(employeesById.get(employeeId), date)) {
-      skippedInvalid += 1;
+      skippedNotJoined += 1;
       continue;
     }
     if (!canMarkAttendanceOn(employeesById.get(employeeId), date)) {
@@ -682,6 +684,7 @@ async function bulkMarkAttendance(user, input = {}) {
     skippedDuplicates,
     skippedInvalid,
     skippedBlocked,
+    ...(skippedNotJoined > 0 ? { skippedNotJoined } : {}),
     ...(overLimit.length > 0 ? { skippedOverLimit: overLimit.length } : {}),
   };
 }

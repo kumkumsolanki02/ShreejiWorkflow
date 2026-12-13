@@ -9,6 +9,11 @@ const { escapeRegex, validateEmail } = require('../utils/validation');
 const { resolveMasterValue } = require('./masterDataService');
 const { dailySalaryFor, findSkillRate, recalculateEmployeeSalaries, requireSalarySchedule } = require('./salaryService');
 const { currentDateInTimeZone } = require('./attendanceService');
+const {
+	employeeMatchesLocationDesignation,
+	employeeDesignationMongoFilter,
+	formatDesignationList,
+} = require('../utils/locationPosts');
 
 const PAGE_SIZE = 10;
 const BANK_FIELDS = [
@@ -97,10 +102,10 @@ async function resolveLocationId(locationId, organizationId) {
 
 async function validateEmployeeLocationDesignation(locationId, designation) {
 	if (!locationId) return;
-	const location = await Location.findById(locationId).select('designation');
+	const location = await Location.findById(locationId).select('designation designations posts workName');
 	if (!location) throw httpError(404, 'Location not found.');
-	if (String(designation || '').trim().toLowerCase() !== String(location.designation || '').toLowerCase()) {
-		throw httpError(400, `Employee designation must match this location (${location.designation}).`);
+	if (!employeeMatchesLocationDesignation(designation, location)) {
+		throw httpError(400, `Employee designation must match this location (${formatDesignationList(location) || location.designation}).`);
 	}
 }
 
@@ -293,10 +298,10 @@ async function listEmployees(user, options = {}) {
 		const organizationId = typeof options.organizationId === 'string' ? options.organizationId : '';
 		if (!mongoose.isValidObjectId(organizationId)) throw httpError(400, 'Invalid organization id.');
 		const locationId = await resolveLocationId(options.availableForLocationId, organizationId);
-		const location = await Location.findById(locationId).select('designation');
+		const location = await Location.findById(locationId).select('designation designations posts workName');
 		filter.organizationId = { $in: [organizationId, null] };
 		filter.locationId = { $ne: locationId };
-		filter.designation = new RegExp(`^${escapeRegex(location.designation)}$`, 'i');
+		Object.assign(filter, employeeDesignationMongoFilter(location));
 		filter.status = 'active';
 	}
 
@@ -306,8 +311,8 @@ async function listEmployees(user, options = {}) {
 	}
 	if (options.locationId !== undefined) {
 		filter.locationId = await resolveLocationId(options.locationId, filter.organizationId || user.id);
-		const location = await Location.findById(filter.locationId).select('designation');
-		filter.designation = new RegExp(`^${escapeRegex(location.designation)}$`, 'i');
+		const location = await Location.findById(filter.locationId).select('designation designations posts workName');
+		Object.assign(filter, employeeDesignationMongoFilter(location));
 		hasLocationDesignation = true;
 	}
 	const designationOption = typeof options.designation === 'string' ? options.designation.trim().slice(0, 100) : '';
@@ -473,10 +478,10 @@ async function assignEmployees(user, input = {}) {
 	requireSalarySchedule(organization);
 	const locationId = await resolveLocationId(input.locationId, organizationId);
 	const joinedOn = locationJoiningDate(input.locationJoiningDate);
-	let designationFilter;
+	let designationFilter = {};
 	if (locationId) {
-		const location = await Location.findById(locationId).select('designation');
-		designationFilter = new RegExp(`^${escapeRegex(location.designation)}$`, 'i');
+		const location = await Location.findById(locationId).select('designation designations posts workName');
+		designationFilter = employeeDesignationMongoFilter(location);
 	}
 	const employeeFilter = {
 		_id: { $in: employeeIds },
@@ -487,7 +492,7 @@ async function assignEmployees(user, input = {}) {
 				$or: [{ organizationId: null }, { organizationId: { $exists: false } }, { organizationId }],
 			}
 			: { $or: [{ organizationId: null }, { organizationId: { $exists: false } }] }),
-		...(designationFilter ? { designation: designationFilter } : {}),
+		...designationFilter,
 	};
 	const employees = await Employee.find(employeeFilter);
 	if (employees.length !== employeeIds.length) {
@@ -531,7 +536,7 @@ async function transferEmployees(user, input = {}) {
 	requireSalarySchedule(organization);
 	const locationId = await resolveLocationId(input.locationId, organizationId);
 	const joinedOn = locationJoiningDate(input.locationJoiningDate);
-	const location = await Location.findById(locationId).select('designation status');
+	const location = await Location.findById(locationId).select('designation designations posts workName status');
 	if (location.status !== 'active') throw httpError(400, 'Employees can only be moved to an active location.');
 
 	const employees = await Employee.find({ _id: { $in: employeeIds } });
@@ -540,10 +545,10 @@ async function transferEmployees(user, input = {}) {
 	if (blocked) throw httpError(400, `${blocked.name} is blocked and cannot be moved.`);
 	const alreadyThere = employees.find((employee) => String(employee.locationId) === String(locationId));
 	if (alreadyThere) throw httpError(409, `${alreadyThere.name} is already at this location.`);
-	const required = String(location.designation || '').toLowerCase();
-	const mismatch = employees.find((employee) => String(employee.designation || '').trim().toLowerCase() !== required);
+	const allowedLabel = formatDesignationList(location) || location.designation;
+	const mismatch = employees.find((employee) => !employeeMatchesLocationDesignation(employee.designation, location));
 	if (mismatch) {
-		throw httpError(400, `${mismatch.name} cannot move here: the location needs designation ${location.designation}.`);
+		throw httpError(400, `${mismatch.name} cannot move here: the location needs designation ${allowedLabel}.`);
 	}
 
 	const movingIn = employees.filter((employee) => String(employee.organizationId) !== String(organizationId));

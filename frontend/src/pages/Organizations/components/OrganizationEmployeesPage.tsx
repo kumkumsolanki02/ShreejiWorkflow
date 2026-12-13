@@ -1,4 +1,4 @@
-import { AddIcon } from '@chakra-ui/icons';
+import { AddIcon, AttachmentIcon } from '@chakra-ui/icons';
 import { useDisclosure, useToast } from '@chakra-ui/react';
 import { useEffect, useState } from 'react';
 import { ActionButton } from '../../../components/ui';
@@ -12,6 +12,7 @@ import type { EmployeeInput } from '../../../services/employeeService';
 import AssignEmployeeDialog from '../../Employees/components/AssignEmployeeDialog';
 import EmployeeDetailsPage from '../../Employees/components/EmployeeDetailsPage';
 import EmployeeFormDialog from '../../Employees/components/EmployeeFormDialog';
+import EmployeeImportDialog from '../../Employees/components/EmployeeImportDialog';
 import { useAppointmentLetterDelivery } from '../../Employees/hooks/useAppointmentLetterDelivery';
 import { useEmployees } from '../../Employees/hooks/useEmployees';
 import MoveEmployeeDialog from './MoveEmployeeDialog';
@@ -35,6 +36,7 @@ function OrganizationEmployeesPage({ organizationId, organizationName, location,
   const employees = useEmployees(organizationId, true, location.id);
   const formDialog = useDisclosure();
   const assignmentDialog = useDisclosure();
+  const importDialog = useDisclosure();
   const removeDialog = useDisclosure();
   const [formEmployee, setFormEmployee] = useState<Employee | null>(null);
   const [removingEmployee, setRemovingEmployee] = useState<Employee | null>(null);
@@ -185,6 +187,19 @@ function OrganizationEmployeesPage({ organizationId, organizationName, location,
                   Assign existing
                 </ActionButton>
                 <ActionButton
+                  tone="neutral"
+                  size="sm"
+                  h="38px"
+                  px={4}
+                  bg="white"
+                  color="slate.800"
+                  boxShadow="0 1px 3px rgba(15, 23, 42, 0.06)"
+                  leftIcon={<AttachmentIcon boxSize={3} />}
+                  onClick={importDialog.onOpen}
+                >
+                  Import from Excel
+                </ActionButton>
+                <ActionButton
                   size="sm"
                   h="38px"
                   px={4}
@@ -230,7 +245,7 @@ function OrganizationEmployeesPage({ organizationId, organizationName, location,
         isOpen={formDialog.isOpen}
         isSaving={isSaving}
         employee={formEmployee}
-        requiredDesignation={!formEmployee ? location.designation : undefined}
+        allowedDesignations={!formEmployee ? (location.designations?.length ? location.designations : location.designation ? [location.designation] : undefined) : undefined}
         organizationId={organizationId}
         onClose={() => {
           formDialog.onClose();
@@ -238,13 +253,20 @@ function OrganizationEmployeesPage({ organizationId, organizationName, location,
         }}
         onSave={handleSave}
       />
+      <EmployeeImportDialog
+        isOpen={importDialog.isOpen}
+        organizationName={organizationName}
+        locationLabel={location.workName || location.name || 'this location'}
+        onClose={importDialog.onClose}
+        onImport={employees.importFile}
+      />
       <AssignEmployeeDialog
         isOpen={assignmentDialog.isOpen}
         isSaving={isAssigning}
         organizationName={organizationName}
         organizationId={organizationId}
         locationId={location.id}
-        locationDesignation={location.designation}
+        locationDesignations={location.designations?.length ? location.designations : location.designation ? [location.designation] : undefined}
         onClose={assignmentDialog.onClose}
         onAssign={handleAssign}
       />

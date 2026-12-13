@@ -108,7 +108,7 @@ export function useEmployees(organizationId?: string, activeOnly = false, locati
   }
 
   async function importFile(file: File) {
-    const result = await importEmployees(file, organizationId);
+    const result = await importEmployees(file, organizationId, locationId);
     if (result.created > 0) {
       setPage(1);
       setRefreshVersion((current) => current + 1);

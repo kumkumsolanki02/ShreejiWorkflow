@@ -9,6 +9,7 @@ const { countsAttendanceOn } = require('../utils/employeeStatus');
 const { applyAreaClass } = require('../utils/areaClass');
 const { httpError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/validation');
+const { employeeMatchesLocationDesignation, employeeDesignationMongoFilter } = require('../utils/locationPosts');
 const { getSettingsFor } = require('./documentSettingsService');
 const { dailySalaryOn, loadSkillPayLookup } = require('./salaryService');
 
@@ -31,7 +32,7 @@ function leanQuery(query, fields) {
 }
 
 function matchesLocationDesignation(employee, location) {
-  return new RegExp(`^${escapeRegex(location.designation)}$`, 'i').test(String(employee.designation || ''));
+  return employeeMatchesLocationDesignation(employee.designation, location);
 }
 
 function positiveInteger(value, fallback) {
@@ -238,7 +239,7 @@ async function calculatePayroll(user, options = {}) {
     const locationEmployees = await leanQuery(Employee.find({
       organizationId,
       locationId: options.locationId,
-      designation: new RegExp(`^${escapeRegex(location.designation)}$`, 'i'),
+      ...employeeDesignationMongoFilter(location),
     }), EMPLOYEE_PAYROLL_SELECT);
     const locationEmployeeIds = locationEmployees.map((employee) => employee._id);
     const [locationAttendance, organizations] = await Promise.all([

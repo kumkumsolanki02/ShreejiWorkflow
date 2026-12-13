@@ -32,6 +32,8 @@ import { downloadEmployeeImportTemplate } from '../utils/employeeImportTemplate'
 type EmployeeImportDialogProps = {
   isOpen: boolean;
   organizationName?: string;
+  /** When set, rows without Location in Excel are assigned to this site. */
+  locationLabel?: string;
   onClose: () => void;
   onImport: (file: File) => Promise<EmployeeImportResult>;
 };
@@ -40,7 +42,7 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
 }
 
-function EmployeeImportDialog({ isOpen, organizationName, onClose, onImport }: EmployeeImportDialogProps) {
+function EmployeeImportDialog({ isOpen, organizationName, locationLabel, onClose, onImport }: EmployeeImportDialogProps) {
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<EmployeeImportResult | null>(null);
   const [error, setError] = useState('');
@@ -89,9 +91,11 @@ function EmployeeImportDialog({ isOpen, organizationName, onClose, onImport }: E
         <ModalHeader>
           <Text>Import employees from Excel</Text>
           <Text mt={0.5} fontSize="sm" fontWeight="400" color="slate.500">
-            {organizationName
-              ? `Employees will be assigned to the Organization and Location filled in Excel (defaults to ${organizationName} if left blank).`
-              : 'Fill the Organization and Location columns in Excel to automatically assign employees on upload.'}
+            {organizationName && locationLabel
+              ? `Imported employees are assigned to ${organizationName} · ${locationLabel} automatically. You can override Organization/Location per row in Excel.`
+              : organizationName
+                ? `Employees will be assigned to ${organizationName} automatically when Organization/Location are left blank in Excel.`
+                : 'Fill the Organization and Location columns in Excel to automatically assign employees on upload.'}
           </Text>
         </ModalHeader>
         <ModalCloseButton isDisabled={isUploading} />
@@ -107,7 +111,11 @@ function EmployeeImportDialog({ isOpen, organizationName, onClose, onImport }: E
                 </ListItem>
                 <ListItem>The "Employees" sheet starts with two yellow example rows that show how to fill it; they are ignored on upload. Add your employees below them, one per row. The "Help" sheet explains every column.</ListItem>
                 <ListItem>Only Name of employee is required. Use the dropdowns for Organization, Location, Designation, Type of employment, Skill category, and Yes/No columns. Write dates as DD-MM-YYYY.</ListItem>
-                <ListItem>Save the file and upload it below — employees will be automatically assigned to their Organization and Location.</ListItem>
+                <ListItem>
+                  {organizationName && locationLabel
+                    ? 'Save the file and upload it below — employees are added to this organization and location automatically. Fill Designation so it matches this site.'
+                    : 'Save the file and upload it below — employees will be automatically assigned to their Organization and Location.'}
+                </ListItem>
               </OrderedList>
             </Box>
 

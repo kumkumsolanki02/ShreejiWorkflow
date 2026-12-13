@@ -29,5 +29,6 @@ export function useOwnLocations(organizationId: string) {
 }
 
 export function locationLabel(location: OrganizationLocation) {
-	return [location.workName, location.designation, location.status === 'disabled' ? '(inactive)' : ''].filter(Boolean).join(' · ');
+	const designations = location.designations?.length ? location.designations.join(', ') : location.designation;
+	return [location.workName, designations, location.status === 'disabled' ? '(inactive)' : ''].filter(Boolean).join(' · ');
 }

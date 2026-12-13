@@ -33,7 +33,12 @@ export type OrganizationLocation = {
   name: string;
   address: string;
   loaReference?: string;
+  /** Comma-separated display of all designations at this site. */
   designation: string;
+  /** All designations allowed for employees at this location. */
+  designations: string[];
+  /** Organization posts assigned to this site (designations come with each post). */
+  posts: OrganizationPost[];
   status: 'active' | 'disabled';
   createdAt: string;
 };

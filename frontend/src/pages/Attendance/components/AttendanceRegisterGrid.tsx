@@ -426,18 +426,34 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
         })),
       });
 
-      if (result.skippedOverLimit || result.skippedBlocked) {
+      const applied = (result.saved || 0) + (result.updated || 0);
+      if (result.skippedOverLimit || result.skippedBlocked || result.skippedNotJoined || applied === 0) {
         setRefreshToken((current) => current + 1);
       }
 
-      toast({
-        title: `Filled ${result.saved} day${result.saved === 1 ? '' : 's'} as ${ATTENDANCE_STATUS_META[status].label} for ${row.name}`,
-        description: result.skippedOverLimit
-          ? `${result.skippedOverLimit} day${result.skippedOverLimit === 1 ? '' : 's'} left blank (26 paid-day monthly limit).`
-          : undefined,
-        status: 'success',
-        position: 'top',
-      });
+      if (applied === 0) {
+        toast({
+          title: `No attendance saved for ${row.name}`,
+          description: result.skippedNotJoined
+            ? `Joining date is after these days (${result.skippedNotJoined} skipped). Fix Date of joining on the employee profile.`
+            : result.skippedOverLimit
+              ? `${result.skippedOverLimit} day${result.skippedOverLimit === 1 ? '' : 's'} hit the 26 paid-day monthly limit.`
+              : 'Check joining date, Sundays, and future days.',
+          status: 'warning',
+          position: 'top',
+        });
+      } else {
+        toast({
+          title: `Filled ${applied} day${applied === 1 ? '' : 's'} as ${ATTENDANCE_STATUS_META[status].label} for ${row.name}`,
+          description: result.skippedOverLimit
+            ? `${result.skippedOverLimit} day${result.skippedOverLimit === 1 ? '' : 's'} left blank (26 paid-day monthly limit).`
+            : result.skippedNotJoined
+              ? `${result.skippedNotJoined} day${result.skippedNotJoined === 1 ? '' : 's'} skipped (before joining date).`
+              : undefined,
+          status: 'success',
+          position: 'top',
+        });
+      }
     } catch (error) {
       for (const { dayIndex, previousMark } of targets) {
         setRowMark(row.employeeId, dayIndex, previousMark, nextMark);
@@ -799,14 +815,18 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
         onSaved={(result) => {
           setMonth(result.date.slice(0, 7));
           setRefreshToken((current) => current + 1);
+          const applied = (result.saved || 0) + (result.updated || 0);
           toast({
-            title: `${result.saved} attendance record${result.saved === 1 ? '' : 's'} saved`,
+            title: applied > 0
+              ? `${applied} attendance record${applied === 1 ? '' : 's'} saved`
+              : 'No attendance records were saved',
             description: [
               result.updated ? `${result.updated} updated.` : '',
+              result.skippedNotJoined ? `${result.skippedNotJoined} skipped (before joining date).` : '',
               result.skippedBlocked ? `${result.skippedBlocked} skipped for blocked employees.` : '',
               result.skippedOverLimit ? `${result.skippedOverLimit} left blank because the month already has 26 paid days.` : '',
             ].filter(Boolean).join(' ') || undefined,
-            status: 'success',
+            status: applied > 0 ? 'success' : 'warning',
             position: 'top',
           });
         }}

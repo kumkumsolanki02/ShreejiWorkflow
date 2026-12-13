@@ -1,7 +1,18 @@
 import api from './api';
 import type { OrganizationLocation } from '../types';
 
-export type CreateLocationInput = Pick<OrganizationLocation, 'workName' | 'opNumber' | 'loaReference' | 'name' | 'address' | 'designation' | 'status'>;
+export type CreateLocationInput = {
+	opNumber: string;
+	loaReference: string;
+	name: string;
+	address: string;
+	status: OrganizationLocation['status'];
+	/** Selected organization posts; designations are filled from the organization automatically. */
+	posts: Array<{ workName: string }>;
+	/** Legacy single-post create (seeds / older clients). */
+	workName?: string;
+	designation?: string;
+};
 
 export type LocationListParams = {
 	search?: string;

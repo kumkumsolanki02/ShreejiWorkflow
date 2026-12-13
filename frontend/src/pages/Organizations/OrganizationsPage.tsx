@@ -98,8 +98,8 @@ function OrganizationsPage() {
     setIsSavingLocation(true);
     try {
       if (editingLocation) {
-        await locations.update(editingLocation.id, input);
-        setSelectedLocation((current) => current?.id === editingLocation.id ? { ...current, ...input } : current);
+        const updated = await locations.update(editingLocation.id, input);
+        setSelectedLocation((current) => (current?.id === editingLocation.id ? updated : current));
         toast({ title: 'Location updated', status: 'success', position: 'top' });
       } else {
         await locations.create(input);
@@ -253,6 +253,7 @@ function OrganizationsPage() {
         isOpen={locationDialog.isOpen}
         isSaving={isSavingLocation}
         location={editingLocation}
+        organization={viewingOrganization}
         onClose={() => {
           setEditingLocation(null);
           locationDialog.onClose();

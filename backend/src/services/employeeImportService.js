@@ -2,6 +2,8 @@ const Location = require('../models/Location');
 const MasterData = require('../models/MasterData');
 const User = require('../models/User');
 const { httpError } = require('../utils/httpError');
+const { locationDesignationNames } = require('../utils/locationPosts');
+const { currentDateInTimeZone } = require('./attendanceService');
 const { createEmployee } = require('./employeeService');
 
 const MAX_ROWS = 500;
@@ -142,6 +144,50 @@ function normalizeLookupKey(value) {
 	return cellString(value).replace(/\s+/g, ' ').toLowerCase();
 }
 
+function locationTitle(loc) {
+	const posts = Array.isArray(loc.posts) ? loc.posts : [];
+	const fromPosts = posts.map((post) => cellString(post?.workName)).filter(Boolean);
+	if (fromPosts.length > 0) return fromPosts.join(', ');
+	return cellString(loc.workName) || cellString(loc.name);
+}
+
+function locationLookupCandidates(loc, orgName) {
+	const title = locationTitle(loc);
+	const name = cellString(loc.name);
+	const workName = cellString(loc.workName);
+	const posts = Array.isArray(loc.posts) ? loc.posts : [];
+	const postNames = posts.map((post) => cellString(post?.workName)).filter(Boolean);
+	const designations = locationDesignationNames(loc);
+	const designationList = designations.join(', ');
+	const titleWithAddress = title && name && title.toLowerCase() !== name.toLowerCase() ? `${title} — ${name}` : '';
+	const titleWithDesignations = title && designationList ? `${title} (${designationList})` : '';
+	const candidates = [
+		name,
+		workName,
+		title,
+		titleWithAddress,
+		titleWithDesignations,
+		...postNames,
+		...workName.split(',').map((part) => part.trim()),
+		orgName ? `${name} (${orgName})` : '',
+		orgName ? `${name} - ${orgName}` : '',
+		orgName ? `${title} (${orgName})` : '',
+		orgName ? `${title} - ${orgName}` : '',
+		orgName && titleWithAddress ? `${titleWithAddress} (${orgName})` : '',
+		orgName && titleWithDesignations ? `${titleWithDesignations} (${orgName})` : '',
+		title && name && title !== name ? `${title} - ${name}` : '',
+		workName && name ? `${name} - ${workName}` : '',
+		...postNames.flatMap((postName) => ([
+			orgName ? `${postName} (${orgName})` : '',
+			name && postName.toLowerCase() !== name.toLowerCase() ? `${postName} — ${name}` : '',
+			name && postName.toLowerCase() !== name.toLowerCase() ? `${postName} - ${name}` : '',
+			orgName && name && postName.toLowerCase() !== name.toLowerCase() ? `${postName} — ${name} (${orgName})` : '',
+		])),
+		String(loc._id || loc.id || ''),
+	];
+	return candidates.map(normalizeLookupKey).filter(Boolean);
+}
+
 function buildAssignmentLookups(organizations, locations) {
 	const orgByKey = new Map();
 	const orgNameById = new Map();
@@ -161,25 +207,17 @@ function buildAssignmentLookups(organizations, locations) {
 		const id = String(loc._id);
 		const orgId = String(loc.organizationId);
 		const orgName = orgNameById.get(orgId) || '';
+		const designations = locationDesignationNames(loc);
 		const entry = {
 			id,
 			organizationId: orgId,
 			orgName,
 			name: cellString(loc.name),
 			workName: cellString(loc.workName),
-			designation: cellString(loc.designation),
-			keys: new Set(
-				[
-					loc.name,
-					loc.workName,
-					orgName ? `${loc.name} (${orgName})` : '',
-					orgName ? `${loc.name} - ${orgName}` : '',
-					loc.workName ? `${loc.name} - ${loc.workName}` : '',
-					id,
-				]
-					.map(normalizeLookupKey)
-					.filter(Boolean),
-			),
+			title: locationTitle(loc),
+			designation: designations.length === 1 ? designations[0] : '',
+			designations,
+			keys: new Set(locationLookupCandidates(loc, orgName)),
 		};
 		if (!locationsByOrg.has(orgId)) locationsByOrg.set(orgId, []);
 		locationsByOrg.get(orgId).push(entry);
@@ -189,9 +227,70 @@ function buildAssignmentLookups(organizations, locations) {
 	return { orgByKey, locationsByOrg, allLocations };
 }
 
-function resolveRowAssignment(values, defaultOrganizationId, lookups) {
+function entryAllowsDesignation(entry, employeeDesignation) {
+	const designationKey = normalizeLookupKey(employeeDesignation);
+	if (!designationKey) return true;
+	return (entry.designations || []).some((name) => normalizeLookupKey(name) === designationKey);
+}
+
+/**
+ * Prefer a location that accepts the employee designation.
+ * Legacy orgs often have one location per designation with the same address / shared work-name label;
+ * if the text match only hits a MALI site but the row is HELPER/COOK, fall back to the fitting site.
+ */
+function pickLocationEntry(matches, locText, employeeDesignation, orgLocations = []) {
+	if (matches.length === 0) return null;
+
+	const designationKey = normalizeLookupKey(employeeDesignation);
+	const pool = orgLocations.length > 0 ? orgLocations : matches;
+
+	if (designationKey) {
+		const fittingMatches = matches.filter((entry) => entryAllowsDesignation(entry, employeeDesignation));
+		if (fittingMatches.length >= 1) return fittingMatches[0];
+
+		const fittingInOrg = pool.filter((entry) => entryAllowsDesignation(entry, employeeDesignation));
+		if (fittingInOrg.length === 0) {
+			const allowed = [...new Set(pool.flatMap((entry) => entry.designations || []))].join(', ');
+			throw httpError(
+				400,
+				`Designation "${employeeDesignation}" is not used at any location for "${locText}".${allowed ? ` Available: ${allowed}.` : ''}`,
+			);
+		}
+
+		const matchedAddresses = new Set(matches.map((entry) => normalizeLookupKey(entry.name)).filter(Boolean));
+		const sameAddress = fittingInOrg.filter((entry) => matchedAddresses.has(normalizeLookupKey(entry.name)));
+		if (sameAddress.length >= 1) return sameAddress[0];
+
+		const matchedTitles = new Set(
+			matches.flatMap((entry) => [normalizeLookupKey(entry.title), normalizeLookupKey(entry.workName)].filter(Boolean)),
+		);
+		const related = fittingInOrg.filter((entry) => (
+			matchedTitles.has(normalizeLookupKey(entry.title))
+			|| matchedTitles.has(normalizeLookupKey(entry.workName))
+			|| (entry.workName || '').split(',').some((part) => matchedTitles.has(normalizeLookupKey(part)))
+		));
+		if (related.length >= 1) return related[0];
+
+		return fittingInOrg[0];
+	}
+
+	if (matches.length === 1) return matches[0];
+	throw httpError(
+		400,
+		`Location "${locText}" matches ${matches.length} sites. Fill the Designation column, or pick the exact label from the template dropdown.`,
+	);
+}
+
+function findLocationEntryById(lookups, locationId) {
+	if (!locationId) return null;
+	const id = String(locationId);
+	return lookups.allLocations.find((entry) => entry.id === id) || null;
+}
+
+function resolveRowAssignment(values, defaultOrganizationId, defaultLocationId, lookups) {
 	const orgText = cellString(values.organization);
 	const locText = cellString(values.location);
+	const employeeDesignation = cellString(values.designation);
 	const orgKey = normalizeLookupKey(orgText);
 	const locKey = normalizeLookupKey(locText);
 
@@ -208,31 +307,50 @@ function resolveRowAssignment(values, defaultOrganizationId, lookups) {
 	if (locKey) {
 		if (organizationId) {
 			const orgLocations = lookups.locationsByOrg.get(String(organizationId)) || [];
-			locationEntry = orgLocations.find((entry) => entry.keys.has(locKey)) || null;
-			if (!locationEntry) {
+			const matches = orgLocations.filter((entry) => entry.keys.has(locKey));
+			if (matches.length === 0) {
 				throw httpError(400, `Location "${locText}" was not found in the selected organization.`);
 			}
+			locationEntry = pickLocationEntry(matches, locText, employeeDesignation, orgLocations);
 		} else {
 			const matches = lookups.allLocations.filter((entry) => entry.keys.has(locKey));
-			if (matches.length === 1) {
-				locationEntry = matches[0];
-				organizationId = locationEntry.organizationId;
-			} else if (matches.length > 1) {
-				throw httpError(400, `Location "${locText}" exists in multiple organizations. Also fill the Organization column.`);
-			} else {
+			if (matches.length === 0) {
 				throw httpError(400, `Location "${locText}" was not found. Pick a location from the dropdown.`);
 			}
+			const orgIds = [...new Set(matches.map((entry) => entry.organizationId))];
+			if (orgIds.length > 1) {
+				throw httpError(400, `Location "${locText}" exists in multiple organizations. Also fill the Organization column.`);
+			}
+			organizationId = orgIds[0];
+			const orgLocations = lookups.locationsByOrg.get(String(organizationId)) || [];
+			locationEntry = pickLocationEntry(matches, locText, employeeDesignation, orgLocations);
+		}
+	} else if (defaultLocationId) {
+		locationEntry = findLocationEntryById(lookups, defaultLocationId);
+		if (!locationEntry) {
+			throw httpError(400, 'The selected location was not found. Refresh the page and try again.');
+		}
+		if (organizationId && locationEntry.organizationId !== String(organizationId)) {
+			throw httpError(400, 'The selected location does not belong to this organization.');
+		}
+		organizationId = organizationId || locationEntry.organizationId;
+		if (employeeDesignation && !entryAllowsDesignation(locationEntry, employeeDesignation)) {
+			const allowed = (locationEntry.designations || []).join(', ');
+			throw httpError(
+				400,
+				`Designation "${employeeDesignation}" is not used at this location.${allowed ? ` Available: ${allowed}.` : ''}`,
+			);
 		}
 	}
 
 	return {
 		organizationId,
 		locationId: locationEntry ? locationEntry.id : undefined,
-		locationDesignation: locationEntry ? locationEntry.designation : '',
+		locationDesignation: locationEntry?.designation || '',
 	};
 }
 
-function toEmployeeInput(values, employmentTypeCodes) {
+function toEmployeeInput(values, employmentTypeCodes, { today = '' } = {}) {
 	const input = {};
 	for (const column of COLUMNS) {
 		if (column.kind === 'assignment') continue;
@@ -243,12 +361,29 @@ function toEmployeeInput(values, employmentTypeCodes) {
 		else if (column.kind === 'status') input[column.field] = parseStatus(raw, column.label);
 		else input[column.field] = cellString(raw);
 	}
+	if (input.dateOfJoining && today && input.dateOfJoining > today) {
+		throw httpError(
+			400,
+			`Date of joining (${input.dateOfJoining}) is in the future. Use DD-MM-YYYY (for example 01-10-2026). Excel auto-fill can bump the year on each row — check every joining date.`,
+		);
+	}
+	if (input.dateOfBirth && input.dateOfJoining && input.dateOfBirth > input.dateOfJoining) {
+		throw httpError(400, 'Date of birth cannot be after the date of joining.');
+	}
 	input.currency = input.currency || 'INR';
 	input.aadhaarNumber = input.aadhaarNumber.replace(/\s/g, '');
 	input.bankRoutingCode = input.bankRoutingCode.toUpperCase();
 	const employmentType = input.employmentType.toLowerCase();
 	input.employmentType = employmentTypeCodes.get(employmentType) || employmentType;
 	input.dailySalary = Math.round((input.basicPay + input.dearnessAllowance + input.otherAllowanceAmount) * 100) / 100;
+	// If the Yes/No cells were left blank, turn statutory flags on when the related ID is present
+	// (and keep bonus on by default — same as manual Add employee).
+	const epfoCell = cellString(values.epfoApplicable);
+	const esicCell = cellString(values.esicApplicable);
+	const bonusCell = cellString(values.bonusApplicable);
+	if (!epfoCell && input.uan) input.epfoApplicable = true;
+	if (!esicCell && input.esicNumber) input.esicApplicable = true;
+	if (!bonusCell) input.bonusApplicable = true;
 	return input;
 }
 
@@ -272,7 +407,7 @@ async function importEmployees(user, file, body = {}) {
 	const [employmentTypes, organizations, locations] = await Promise.all([
 		MasterData.find({ type: 'employmentType' }).select('name code').lean(),
 		User.find({ role: 'organization' }).select('_id organizationName name email').lean(),
-		Location.find({}).select('_id organizationId name workName designation status').lean(),
+		Location.find({}).select('_id organizationId name workName designation designations posts status').lean(),
 	]);
 	const employmentTypeCodes = new Map();
 	for (const item of employmentTypes) {
@@ -282,19 +417,42 @@ async function importEmployees(user, file, body = {}) {
 	const assignmentLookups = buildAssignmentLookups(organizations, locations);
 
 	const defaultOrganizationId = typeof body.organizationId === 'string' && body.organizationId ? body.organizationId : undefined;
+	const defaultLocationId = typeof body.locationId === 'string' && body.locationId ? body.locationId : undefined;
+	if (defaultLocationId) {
+		const defaultLocation = findLocationEntryById(assignmentLookups, defaultLocationId);
+		if (!defaultLocation) throw httpError(400, 'The selected location was not found. Refresh the page and try again.');
+		if (defaultOrganizationId && defaultLocation.organizationId !== String(defaultOrganizationId)) {
+			throw httpError(400, 'The selected location does not belong to this organization.');
+		}
+	}
+
 	const created = [];
 	const failed = [];
 	for (const { rowNumber, values } of rows) {
 		const name = cellString(values.name);
 		try {
-			const input = toEmployeeInput(values, employmentTypeCodes);
+			const input = toEmployeeInput(values, employmentTypeCodes, {
+				today: currentDateInTimeZone(body.timeZone || 'UTC'),
+			});
 			const { organizationId, locationId, locationDesignation } = resolveRowAssignment(
 				values,
 				defaultOrganizationId,
+				defaultLocationId,
 				assignmentLookups,
 			);
+			if (!organizationId && (defaultOrganizationId || defaultLocationId || cellString(values.organization) || cellString(values.location))) {
+				throw httpError(400, 'Could not assign this employee to an organization. Pick Organization/Location from the dropdown.');
+			}
 			if (!input.designation && locationDesignation) {
 				input.designation = locationDesignation;
+			}
+			if (locationId && !input.designation) {
+				const locationEntry = findLocationEntryById(assignmentLookups, locationId);
+				const allowed = (locationEntry?.designations || []).join(', ');
+				throw httpError(
+					400,
+					`Fill the Designation column for this location.${allowed ? ` Available: ${allowed}.` : ''}`,
+				);
 			}
 			const employee = await createEmployee(
 				user,

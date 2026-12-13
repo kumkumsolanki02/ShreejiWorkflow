@@ -41,6 +41,8 @@ type EmployeeFormDialogProps = {
   isSaving: boolean;
   employee: Employee | null;
   requiredDesignation?: string;
+  /** When set, designation must be one of these (location posts). */
+  allowedDesignations?: string[];
   allowPostAssignment?: boolean;
   organizationId?: string;
   onClose: () => void;
@@ -107,11 +109,19 @@ function EmployeeFormDialog({
   isSaving,
   employee,
   requiredDesignation,
+  allowedDesignations,
   allowPostAssignment = false,
   organizationId,
   onClose,
   onSave,
 }: EmployeeFormDialogProps) {
+  const locationDesignations = allowedDesignations?.length
+    ? allowedDesignations
+    : requiredDesignation
+      ? [requiredDesignation]
+      : undefined;
+  const locationDesignationKey = locationDesignations?.join('\0') || '';
+  const locksSingleDesignation = locationDesignations?.length === 1;
   const bodyRef = useRef<HTMLDivElement>(null);
   const postDialog = useDisclosure();
   const [post, setPost] = useState<PostSelection | null>(null);
@@ -213,7 +223,10 @@ function EmployeeFormDialog({
     setEstablishmentLin(employee?.establishmentLin || '');
     setUan(employee?.uan || '');
     setEsicNumber(employee?.esicNumber || '');
-    setDesignation(requiredDesignation || employee?.designation || '');
+    const initialDesignation = locationDesignations?.length === 1
+      ? locationDesignations[0]
+      : employee?.designation || locationDesignations?.[0] || '';
+    setDesignation(initialDesignation);
     setEmploymentType(employee?.employmentType || '');
     setSkillCategory(employee?.skillCategory || '');
     setDateOfJoining(employee?.dateOfJoining || '');
@@ -235,7 +248,7 @@ function EmployeeFormDialog({
     setStatus(employee?.status || 'active');
     setPost(null);
     setFormError('');
-  }, [employee, isOpen, requiredDesignation]);
+  }, [employee, isOpen, locationDesignationKey]);
 
   function changeDesignation(value: string) {
     setDesignation(value);
@@ -372,19 +385,25 @@ function EmployeeFormDialog({
 
               <FormSection title="Job details" description="Role, employment terms and account status.">
                 <SimpleGrid columns={{ base: 1, md: 2, lg: 3 }} spacing={4}>
-                  <FormControl isRequired={Boolean(requiredDesignation)}>
+                  <FormControl isRequired={Boolean(locationDesignations?.length)}>
                     <FormLabel {...fieldLabelStyles}>Designation</FormLabel>
                     <MasterDataSelect
                       h="44px"
                       {...fieldStyles}
-                      items={masterOptions.designation}
+                      items={locationDesignations?.length
+                        ? masterOptions.designation.filter((item) => locationDesignations.some((name) => name.toLowerCase() === item.name.toLowerCase()))
+                        : masterOptions.designation}
                       valueKey="name"
                       placeholder={isLoadingMasterData ? 'Loading…' : 'Select designation'}
-                      isDisabled={Boolean(requiredDesignation)}
+                      isDisabled={locksSingleDesignation}
                       value={designation}
                       onChange={changeDesignation}
                     />
-                    {requiredDesignation ? <FormHelperText fontSize="xs">Set by the location.</FormHelperText> : null}
+                    {locationDesignations?.length ? (
+                      <FormHelperText fontSize="xs">
+                        {locksSingleDesignation ? 'Set by the location.' : 'Choose one of this location’s designations.'}
+                      </FormHelperText>
+                    ) : null}
                   </FormControl>
                   <FormControl>
                     <FormLabel {...fieldLabelStyles}>Type of employment</FormLabel>

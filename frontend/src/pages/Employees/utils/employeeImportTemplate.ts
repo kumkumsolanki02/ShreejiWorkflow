@@ -133,15 +133,25 @@ export async function downloadEmployeeImportTemplate() {
     .map((org) => (org.organizationName || org.name || '').trim())
     .filter(Boolean);
 
+  function locationImportLabel(loc: { name?: string; workName?: string; posts?: Array<{ workName: string }>; designations?: string[] }, orgLabel: string, showOrg: boolean) {
+    const postNames = (loc.posts || []).map((post) => post.workName).filter(Boolean);
+    const title = (postNames.length > 0 ? postNames.join(', ') : loc.workName || loc.name || '').trim();
+    const address = (loc.name || '').trim();
+    const designations = (loc.designations || []).filter(Boolean).join(', ');
+    let label = title;
+    if (address && address.toLowerCase() !== title.toLowerCase()) label = `${title} — ${address}`;
+    else if (designations) label = `${title} (${designations})`;
+    if (showOrg && orgLabel) label = `${label} (${orgLabel})`;
+    return label;
+  }
+
   const locationBatches = await Promise.all(
     organizations.map(async (org) => {
       if (!org.id) return [] as string[];
       const orgLabel = (org.organizationName || org.name || '').trim();
       try {
         const res = await listOrganizationLocations(org.id, { status: 'active', limit: 200 });
-        return (res.locations || []).map((loc) =>
-          orgLabel && organizations.length > 1 ? `${loc.name} (${orgLabel})` : loc.name,
-        );
+        return (res.locations || []).map((loc) => locationImportLabel(loc, orgLabel, organizations.length > 1));
       } catch {
         return [] as string[];
       }

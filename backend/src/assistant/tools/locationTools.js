@@ -4,21 +4,10 @@ const { httpError } = require('../../utils/httpError');
 const { getLocationById } = require('../engine/entityIndex');
 const { projectFields, formatProjectedReply } = require('../engine/projector');
 
+const { publicLocation: toPublicLocation } = require('../../services/locationService');
+
 function publicLocation(location) {
-  const value = location.toObject ? location.toObject() : location;
-  return {
-    id: String(value._id || value.id),
-    organizationId: String(value.organizationId?._id || value.organizationId),
-    workName: value.workName || '',
-    opNumber: value.opNumber || '',
-    name: value.name,
-    address: value.address || '',
-    loaReference: value.loaReference || '',
-    designation: value.designation || '',
-    status: value.status,
-    createdAt: value.createdAt,
-    updatedAt: value.updatedAt,
-  };
+  return toPublicLocation(location);
 }
 
 async function fetchLocation(organizationId, locationId) {

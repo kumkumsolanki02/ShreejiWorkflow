@@ -374,6 +374,16 @@ async function updateMasterData(user, id, input = {}) {
 		}
 		if (item.type === 'designation') {
 			await Location.updateMany({ designation: previousPattern }, { $set: { designation: item.name } });
+			await Location.updateMany(
+				{ designations: previousPattern },
+				{ $set: { 'designations.$[designation]': item.name } },
+				{ arrayFilters: [{ designation: previousPattern }] },
+			);
+			await Location.updateMany(
+				{ 'posts.designations': previousPattern },
+				{ $set: { 'posts.$[].designations.$[designation]': item.name } },
+				{ arrayFilters: [{ designation: previousPattern }] },
+			);
 			await User.updateMany(
 				{ role: 'organization', 'posts.designations': previousPattern },
 				{ $set: { 'posts.$[].designations.$[designation]': item.name } },
