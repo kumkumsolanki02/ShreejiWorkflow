@@ -17,6 +17,15 @@ const ORG_ACTION_INTENTS = new Set([
   'bank_invoice',
   'payroll_run',
   'client_invoice',
+  'get_all_documents',
+  'cover_letter',
+  'list_documents',
+  'summarize_bank_payments',
+  'download_statutory',
+  'list_statutory_documents',
+  'create_bank_invoice_batch',
+  'create_payroll_run_batch',
+  'set_overtime',
   'list_employees',
   'count_employees',
   'count_locations',
@@ -222,7 +231,9 @@ async function resolveOrgScopedEntities(text, {
   // try strong location matches before org, so work-names are not stolen by company names.
   const docNeedsPlace = [
     'client_invoice', 'wage_register', 'attendance_register', 'bank_invoice',
-    'salary_slip', 'payroll', 'mark_attendance', 'get_attendance',
+    'salary_slip', 'payroll', 'mark_attendance', 'get_attendance', 'get_all_documents',
+    'cover_letter', 'download_statutory', 'create_bank_invoice_batch', 'create_payroll_run_batch',
+    'set_overtime', 'summarize_bank_payments',
   ].includes(intent);
   if (!location && docNeedsPlace) {
     for (const candidate of names.slice(0, 6)) {

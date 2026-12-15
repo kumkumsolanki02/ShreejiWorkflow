@@ -1,7 +1,39 @@
 import api from './api';
 
-export type AssistantDocumentType = 'salary_slip' | 'payroll' | 'wage_register' | 'attendance_register' | 'bank_invoice' | 'payroll_run' | 'client_invoice';
+export type AssistantDocumentType =
+  | 'salary_slip'
+  | 'payroll'
+  | 'wage_register'
+  | 'attendance_register'
+  | 'bank_invoice'
+  | 'payroll_run'
+  | 'client_invoice'
+  | 'get_all_documents'
+  | 'statutory_document';
 export type AssistantFormat = 'pdf' | 'excel';
+
+export type AssistantPackDocumentKey =
+  | 'cover_letter'
+  | 'attendance'
+  | 'invoice'
+  | 'bank_invoice'
+  | 'wage_register'
+  | 'bank_statement'
+  | 'epf_ecr'
+  | 'esic'
+  | 'payment_confirmation_receipt'
+  | 'pf_provisional_challan'
+  | 'esic_transaction_details'
+  | 'esic_transaction_details_2';
+
+export type AssistantStatutoryDocType =
+  | 'bank_statement'
+  | 'epf_ecr'
+  | 'esic'
+  | 'payment_confirmation_receipt'
+  | 'pf_provisional_challan'
+  | 'esic_transaction_details'
+  | 'esic_transaction_details_2';
 
 export type AssistantDocument = {
   type: AssistantDocumentType;
@@ -16,6 +48,13 @@ export type AssistantDocument = {
   batchId?: string | null;
   reprint?: boolean;
   title: string;
+  /** Get All Documents pack keys (same as location Get All Docs page). */
+  packDocuments?: AssistantPackDocumentKey[] | null;
+  months?: string[] | null;
+  locationName?: string | null;
+  locationOpNumber?: string | null;
+  locationAddress?: string | null;
+  docType?: AssistantStatutoryDocType | null;
 };
 
 export type AssistantPlan = {
@@ -103,7 +142,11 @@ export async function askAssistant(
 }
 
 export async function getAssistantSession(sessionId: string) {
-  const { data } = await api.get<{ sessionId: string; messages: AssistantSessionMessage[] }>(
+  const { data } = await api.get<{
+    sessionId: string;
+    messages: AssistantSessionMessage[];
+    pendingAction?: AssistantPendingAction | null;
+  }>(
     `/assistant/sessions/${encodeURIComponent(sessionId)}`,
   );
   return data;

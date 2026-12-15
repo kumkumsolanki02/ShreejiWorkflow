@@ -22,7 +22,18 @@ const {
   summarizeAttendanceAction,
   executeAttendanceAction,
 } = require('../tools/attendanceTools');
-const { isDocumentIntent, buildDocumentPlan, buildSalaryAmount } = require('../tools/documentTools');
+const { isDocumentIntent, buildDocumentPlan, buildSalaryAmount, listAvailableDocuments } = require('../tools/documentTools');
+const {
+  isWriteOpsIntent,
+  countPendingBankLocations,
+  summarizeBankPayments,
+  dashboardSummaryReply,
+  listStatutoryReply,
+  buildStatutoryDownloadPlan,
+  listBatchesReply,
+  prepareWriteOpsPending,
+  executeOpsAction,
+} = require('../tools/opsTools');
 const { refreshEntityIndex } = require('./entityIndex');
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -86,6 +97,35 @@ function continueIntentForType(type, fields = [], outputMode = 'full') {
   return hasFields ? 'get_employee_field' : 'get_employee_full';
 }
 
+/** Detail lookups may remapped by entity type; action intents (docs / attendance) must survive the pick. */
+const DETAIL_CONTINUE_INTENTS = new Set([
+  'get_org_full', 'get_org_field',
+  'get_location_full', 'get_location_field',
+  'get_employee_full', 'get_employee_field',
+  'lookup_entity',
+]);
+
+/** Employee ESIC/UAN field + location pick → statutory PDF for that site. */
+function remapFieldIntentForEntity(type, pendingIntent, fields = []) {
+  const list = Array.isArray(fields) ? fields : [];
+  if (type === 'location' && pendingIntent === 'get_employee_field') {
+    if (list.includes('esicNumber') || list.includes('uan')) {
+      return 'download_statutory';
+    }
+  }
+  return pendingIntent;
+}
+
+function resolveContinueIntent(type, fields = [], outputMode = 'full', pendingIntent = null) {
+  const remapped = remapFieldIntentForEntity(type, pendingIntent, fields);
+  if (remapped && remapped !== pendingIntent) return remapped;
+  if (pendingIntent && !DETAIL_CONTINUE_INTENTS.has(pendingIntent)
+    && !['disambiguate', 'greeting', 'help', 'cancel', 'unknown'].includes(pendingIntent)) {
+    return pendingIntent;
+  }
+  return continueIntentForType(type, fields, outputMode);
+}
+
 async function choiceForEntity(type, entity, meta = {}) {
   const typeLabel = type === 'organization' ? 'Organization' : type === 'location' ? 'Location' : 'Employee';
   let label = type === 'organization'
@@ -98,7 +138,7 @@ async function choiceForEntity(type, entity, meta = {}) {
   const pendingOutputMode = meta.pendingOutputMode || 'full';
   const plan = {
     type: `select_${type}`,
-    continueIntent: continueIntentForType(type, pendingFields, pendingOutputMode),
+    continueIntent: resolveContinueIntent(type, pendingFields, pendingOutputMode, meta.pendingIntent || null),
     continueFields: pendingFields,
     continueOutputMode: pendingOutputMode,
   };
@@ -131,6 +171,7 @@ async function ambiguousResponse(ambiguous, language, meta = {}) {
   const pending = {
     pendingFields: meta.pendingFields || [],
     pendingOutputMode: meta.pendingOutputMode || 'full',
+    pendingIntent: meta.pendingIntent || null,
   };
 
   if (ambiguous.crossType?.length > 1) {
@@ -151,11 +192,21 @@ async function ambiguousResponse(ambiguous, language, meta = {}) {
     }
   }
   if (!choices.length) return null;
+  const actionPending = meta.pendingIntent
+    && !DETAIL_CONTINUE_INTENTS.has(meta.pendingIntent)
+    && !['disambiguate', 'greeting', 'help', 'cancel', 'unknown'].includes(meta.pendingIntent);
+  const esicAsDoc = meta.pendingIntent === 'get_employee_field'
+    && Array.isArray(meta.pendingFields)
+    && (meta.pendingFields.includes('esicNumber') || meta.pendingFields.includes('uan'));
   return {
     success: true,
     reply: language.startsWith('hi')
-      ? 'यह नाम employee / organization / location में मिला। सही विकल्प चुनें — details तुरंत मिल जाएंगी:'
-      : 'This name matched employee / organization / location. Pick one — details follow immediately:',
+      ? (actionPending || esicAsDoc
+        ? 'यह नाम employee / organization / location में मिला। सही विकल्प चुनें — आपके action के लिए:'
+        : 'यह नाम employee / organization / location में मिला। सही विकल्प चुनें — details तुरंत मिल जाएंगी:')
+      : (actionPending || esicAsDoc
+        ? 'This name matched employee / organization / location. Pick one to continue your request:'
+        : 'This name matched employee / organization / location. Pick one — details follow immediately:'),
     source: 'validation',
     choices,
     intent: 'disambiguate',
@@ -476,12 +527,51 @@ async function executeIntent(user, intent, slots, language, timeZone) {
       });
     case 'salary_amount':
       return buildSalaryAmount(user, slots, language);
+    case 'list_documents':
+      return listAvailableDocuments(slots, language);
+    case 'count_bank_invoice_locations':
+      return countPendingBankLocations(user, slots, language, timeZone);
+    case 'summarize_bank_payments':
+      return summarizeBankPayments(user, slots, language, timeZone);
+    case 'dashboard_summary':
+      return dashboardSummaryReply(user, slots, language, timeZone);
+    case 'list_statutory_documents':
+      return listStatutoryReply(slots, language, timeZone, slots.rawText || '');
+    case 'download_statutory':
+      return buildStatutoryDownloadPlan(slots, language, timeZone, slots.rawText || '');
+    case 'list_bank_batches':
+      return listBatchesReply(user, 'bank', slots, language, timeZone);
+    case 'list_payroll_batches':
+      return listBatchesReply(user, 'payroll', slots, language, timeZone);
     default:
       if (isDocumentIntent(intent)) {
         return buildDocumentPlan(intent, slots, language, user);
       }
       return null;
   }
+}
+
+async function handleOpsWriteIntent(user, intent, slots, session, language, timeZone, rawText = '') {
+  const prepared = await prepareWriteOpsPending(user, intent, slots, language, timeZone, rawText);
+  if (!prepared.ready) return prepared;
+  const action = await createPending(session, user.id, prepared.toolName, prepared.summary, prepared.payload);
+  return {
+    success: true,
+    reply: prepared.summary,
+    source: 'pending_action',
+    intent,
+    pendingAction: publicPending(action),
+    choices: [
+      {
+        label: language.startsWith('hi') ? 'Confirm' : 'Confirm',
+        plan: { type: intent, confirm: true, pendingActionId: String(action._id) },
+      },
+      {
+        label: language.startsWith('hi') ? 'Cancel' : 'Cancel',
+        plan: { type: 'cancel', pendingActionId: String(action._id) },
+      },
+    ],
+  };
 }
 
 async function handleWriteIntent(user, intent, slots, session, language, timeZone, rawText = '') {
@@ -650,9 +740,18 @@ async function handlePlan(user, plan, session, language, timeZone) {
       ? plan.continueFields
       : (Array.isArray(currentSlots.pendingFields) ? currentSlots.pendingFields : []);
     const pendingOutputMode = plan.continueOutputMode || currentSlots.pendingOutputMode || 'full';
-    const pendingIntent = plan.continueIntent
-      || currentSlots.pendingIntent
-      || (resolvedType ? continueIntentForType(resolvedType, pendingFields, pendingOutputMode) : null);
+    const fromPlan = plan.continueIntent || null;
+    const fromSession = currentSlots.pendingIntent || null;
+    // Prefer session action intent when a stale choice still points at get_*_full/field
+    let pendingIntent = fromPlan || fromSession;
+    if (fromSession && !DETAIL_CONTINUE_INTENTS.has(fromSession)
+      && (!fromPlan || DETAIL_CONTINUE_INTENTS.has(fromPlan))) {
+      pendingIntent = fromSession;
+    }
+    pendingIntent = remapFieldIntentForEntity(resolvedType, pendingIntent, pendingFields);
+    if (!pendingIntent && resolvedType) {
+      pendingIntent = continueIntentForType(resolvedType, pendingFields, pendingOutputMode);
+    }
     const slotPatch = slotsFromPlan(plan);
     applySlotUpdate(session, {
       ...slotPatch,
@@ -680,7 +779,13 @@ async function handlePlan(user, plan, session, language, timeZone) {
         await session.save();
         return writeResult;
       }
-      const executed = await executeIntent(user, pendingIntent, slots, language, timeZone);
+      if (isWriteOpsIntent(pendingIntent)) {
+        const writeResult = await handleOpsWriteIntent(user, pendingIntent, slots, session, language, timeZone);
+        applySlotUpdate(session, { ...slots, intent: pendingIntent });
+        await session.save();
+        return writeResult;
+      }
+      const executed = await executeIntent(user, pendingIntent, { ...slots, rawText: '' }, language, timeZone);
       if (executed) {
         if (executed.slots) applySlotUpdate(session, { ...executed.slots, intent: pendingIntent, resolvedType });
         else applySlotUpdate(session, { ...slots, intent: pendingIntent, resolvedType });
@@ -719,6 +824,11 @@ async function handlePlan(user, plan, session, language, timeZone) {
   const intent = plan.type;
   if (intent === 'mark_attendance' || intent === 'edit_attendance') {
     const result = await handleWriteIntent(user, intent, slots, session, language, timeZone);
+    applySlotUpdate(session, slots);
+    return result;
+  }
+  if (isWriteOpsIntent(intent)) {
+    const result = await handleOpsWriteIntent(user, intent, slots, session, language, timeZone);
     applySlotUpdate(session, slots);
     return result;
   }
@@ -765,7 +875,19 @@ async function confirmPending(user, pendingActionId, session, language, timeZone
 
   let result;
   try {
-    result = await executeAttendanceAction(user, action.payload, timeZone);
+    if (action.toolName === 'mark_attendance' || action.toolName === 'bulk_mark_attendance') {
+      result = await executeAttendanceAction(user, action.payload, timeZone);
+    } else if (['set_overtime', 'create_bank_invoice_batch', 'create_payroll_run_batch'].includes(action.toolName)) {
+      result = await executeOpsAction(user, action.toolName, action.payload, timeZone);
+    } else {
+      result = {
+        ok: false,
+        reply: language.startsWith('hi')
+          ? `यह pending action (${action.toolName}) अभी support नहीं है।`
+          : `Pending action (${action.toolName}) is not supported yet.`,
+        source: 'validation',
+      };
+    }
   } catch (error) {
     if (error && (error.code === 11000 || error.statusCode === 409)) {
       return {
@@ -796,6 +918,7 @@ async function confirmPending(user, pendingActionId, session, language, timeZone
     reply: result.reply,
     source: result.source || 'tool',
     data: result.data,
+    document: result.document,
     intent: action.toolName,
     execution: result.execution,
     pendingAction: null,
@@ -947,11 +1070,16 @@ async function askAssistantInner(user, input = {}, language, timeZone) {
       && !(slots.organizationId && slots.resolvedType === 'organization');
     const orgActionNeedsOrg = [
       'payroll', 'salary_slip', 'wage_register', 'attendance_register', 'bank_invoice',
+      'get_all_documents', 'cover_letter', 'list_documents',
+      'summarize_bank_payments', 'download_statutory', 'list_statutory_documents',
+      'create_bank_invoice_batch', 'create_payroll_run_batch', 'set_overtime',
       'list_employees', 'get_attendance', 'mark_attendance', 'edit_attendance',
     ].includes(effectiveIntent)
       || (effectiveIntent === 'count_employees' && slots.locationScope !== 'dashboard');
     const docNeedsLocationChoice = [
       'client_invoice', 'wage_register', 'attendance_register', 'bank_invoice', 'salary_slip', 'payroll',
+      'get_all_documents', 'cover_letter', 'download_statutory',
+      'create_bank_invoice_batch', 'create_payroll_run_batch', 'set_overtime',
     ].includes(effectiveIntent);
 
     const needsEntityChoice = needsCrossChoice || (
@@ -975,6 +1103,7 @@ async function askAssistantInner(user, input = {}, language, timeZone) {
       result = await ambiguousResponse(filled.ambiguous, language, {
         pendingFields: slots.fields || [],
         pendingOutputMode: slots.outputMode || 'full',
+        pendingIntent: effectiveIntent === 'lookup_entity' ? 'lookup_entity' : effectiveIntent,
       });
     }
 
@@ -998,8 +1127,11 @@ async function askAssistantInner(user, input = {}, language, timeZone) {
       } else if (effectiveIntent === 'mark_attendance' || effectiveIntent === 'edit_attendance') {
         result = await handleWriteIntent(user, effectiveIntent, slots, session, language, timeZone, userText);
         applySlotUpdate(session, { ...slots, intent: effectiveIntent });
+      } else if (isWriteOpsIntent(effectiveIntent)) {
+        result = await handleOpsWriteIntent(user, effectiveIntent, slots, session, language, timeZone, userText);
+        applySlotUpdate(session, { ...slots, intent: effectiveIntent });
       } else {
-        const executed = await executeIntent(user, effectiveIntent, slots, language, timeZone);
+        const executed = await executeIntent(user, effectiveIntent, { ...slots, rawText: userText }, language, timeZone);
         if (!executed) {
           result = {
             success: true,
@@ -1057,6 +1189,12 @@ async function getSession(adminId, sessionId) {
   if (!mongoose.isValidObjectId(sessionId)) return { sessionId, messages: [] };
   const session = await AssistantSession.findOne({ _id: sessionId, adminId }).lean();
   if (!session) return { sessionId, messages: [] };
+  const openPending = await AssistantPendingAction.findOne({
+    sessionId: session._id,
+    adminId,
+    status: 'pending',
+    expiresAt: { $gt: new Date() },
+  }).sort({ createdAt: -1 }).lean();
   return {
     sessionId: String(session._id),
     messages: (session.messages || []).map((message) => ({
@@ -1064,6 +1202,7 @@ async function getSession(adminId, sessionId) {
       content: message.content,
       document: message.document || undefined,
     })),
+    pendingAction: openPending ? publicPending(openPending) : null,
   };
 }
 

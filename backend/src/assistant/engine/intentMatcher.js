@@ -120,6 +120,44 @@ function matchIntent(text, context = {}) {
       && /\b(?:location|लोकेशन|organization|org)\b/i.test(normalized);
     const secondaryDocOnly = /\b(?:bhi|भी|also|with|jismein|जिसमें)\b/i.test(normalized);
 
+    // "Mujhe ESIC do" / location ESIC → statutory PDF, not employee ESIC number field
+    if (
+      patterned.intent === 'get_employee_field'
+      && employeeFields.includes('esicNumber')
+      && !/\besic\s*number\b|\besi\s*number\b|ईएसआईसी\s*नंबर|ईएसआई\s*नंबर/i.test(normalized)
+      && (
+        /\b(?:esic|epf|ecr)\b/i.test(normalized)
+        && (/\b(?:do|दो|दे|download|pdf|statement|document|चाहिए|chahie)\b/i.test(normalized)
+          || /मुझे|mujhe/i.test(normalized)
+          || /\blocation\b|लोकेशन/i.test(normalized))
+      )
+    ) {
+      return {
+        intent: 'download_statutory',
+        confidence: 0.97,
+        fields: [],
+        outputMode: null,
+        capturedName: patterned.capturedName,
+        ranked: [{ id: 'download_statutory', score: 999, hits: 1 }],
+      };
+    }
+
+    // "esic do" must not become lookup_entity with name "esic do"
+    if (
+      patterned.intent === 'lookup_entity'
+      && /\b(?:esic|epf|ecr|bank\s*statement|pf\s*challan)\b/i.test(normalized)
+      && !/\b(?:details?|जानकारी|profile|information)\b/i.test(normalized)
+    ) {
+      return {
+        intent: 'download_statutory',
+        confidence: 0.96,
+        fields: [],
+        outputMode: null,
+        capturedName: null,
+        ranked: [{ id: 'download_statutory', score: 999, hits: 1 }],
+      };
+    }
+
     // Document cues beat bare location/org details (unless details are clearly primary)
     if (
       hasDocumentCue(normalized)

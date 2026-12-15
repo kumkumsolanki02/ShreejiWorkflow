@@ -2,37 +2,41 @@ function helpReply(language = 'hi-IN') {
   if (String(language).startsWith('hi')) {
     return [
       'मैं Admin Assistant हूँ (बिना external AI के)। आप मुझसे पूछ / करवा सकते हैं:',
-      '• Organization / Location / Employee की field या full details',
-      '• Dashboard: kitni active/inactive organizations, locations या employees',
-      '• Pending payroll locations: "Kitni locations ka payroll ban sakta hai"',
-      '• Active employees की list या count (dashboard / location / org)',
-      '• Attendance देखना या mark करना — दिन या पूरे month (confirm के बाद)',
-      '• Payroll, salary slip, wage register/sheet, attendance register',
-      '• Bank invoice / NEFT letter, client invoice (location + month)',
+      '• Organization / Location / Employee details',
+      '• Dashboard summary · counts (orgs / locations / employees)',
+      '• Pending payroll / bank invoice locations',
+      '• Attendance देखना या mark करना (Confirm के बाद)',
+      '• Overtime set/clear (Confirm)',
+      '• Payroll, salary slip, wage/attendance register, bank/client invoice',
+      '• Get All Documents / cover letter / statutory PDFs (ESIC, EPF, …)',
+      '• Bank invoice / payroll run batch create (Confirm → printed mark)',
+      '• Bank/payroll batch history · bank payments summary',
       'उदाहरण:',
-      '  - "Lokesh का mobile दो"',
-      '  - "Madanganj location की November attendance present लगा दो"',
-      '  - "Tata DB location का invoice दो"',
-      '  - "Mere dashboard ke andar kitni active locations hai"',
-      '  - "Dashboard mein kitne employees hain"',
+      '  - "Dashboard summary दो"',
+      '  - "Madanganj location ke get all documents दो"',
+      '  - "Lokesh का November overtime 12 hours set करो"',
+      '  - "November का bank invoice batch बनाओ"',
+      '  - "Kitni locations ka bank invoice pending hai"',
       'Confirm/Cancel लिखकर pending action पूरा करें।',
     ].join('\n');
   }
   return [
     'I am the Admin Assistant (no external AI). I can:',
-    '• Answer org / location / employee field or full details',
-    '• Dashboard counts: active/inactive organizations, locations, or employees',
-    '• Pending payroll locations: "How many locations can payroll be made for"',
-    '• List or count employees (dashboard / location / organization)',
-    '• Show or mark attendance — day or full month (after confirm)',
-    '• Payroll, salary slip, wage register/sheet, attendance register',
-    '• Bank invoice / NEFT letter, client invoice (location + month)',
+    '• Org / location / employee details',
+    '• Dashboard summary · counts',
+    '• Pending payroll / bank invoice locations',
+    '• Show or mark attendance (after Confirm)',
+    '• Set/clear overtime (Confirm)',
+    '• Payroll, salary slip, registers, bank/client invoice',
+    '• Get All Documents / cover letter / statutory PDFs',
+    '• Create bank invoice / payroll run batches (Confirm → printed)',
+    '• Batch history · bank payments summary',
     'Examples:',
-    '  - "Give Lokesh mobile"',
-    '  - "Mark November present for Madanganj location"',
-    '  - "Invoice for Tata DB location"',
-    '  - "How many active locations on my dashboard"',
-    '  - "How many employees on my dashboard"',
+    '  - "Give dashboard summary"',
+    '  - "Get all documents for Madanganj"',
+    '  - "Set Lokesh November overtime to 12 hours"',
+    '  - "Create November bank invoice batch"',
+    '  - "How many bank invoice locations are pending"',
     'Type Confirm/Cancel to finish a pending action.',
   ].join('\n');
 }
@@ -43,8 +47,8 @@ function clarify(message) {
 
 function unknownReply(language = 'hi-IN') {
   return String(language).startsWith('hi')
-    ? 'समझ नहीं पाया। Organization, location, employee, attendance, payroll या invoice के बारे में साफ़ शब्दों में पूछें। Help लिखें।'
-    : 'I could not understand. Ask about organization, location, employee, attendance, payroll, or invoice. Say help.';
+    ? 'समझ नहीं पाया। Organization, location, employee, attendance, payroll, invoice, get all documents, overtime या dashboard के बारे में पूछें। Help लिखें।'
+    : 'I could not understand. Ask about organization, location, employee, attendance, payroll, invoice, documents, overtime, or dashboard. Say help.';
 }
 
 module.exports = { helpReply, clarify, unknownReply };

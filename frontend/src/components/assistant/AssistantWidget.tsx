@@ -238,12 +238,18 @@ function DocumentCard({ message, onDownload }: { message: ChatMessage; onDownloa
 	const status = message.documentStatus ?? 'ready';
 	const lastFormat = message.documentFormat ?? document.format;
 	const isWorking = status === 'working';
+	const packOnly = document.type === 'get_all_documents' || document.type === 'statutory_document';
+	const formats = (packOnly ? (['pdf'] as const) : (['pdf', 'excel'] as const));
 	const statusText = isWorking
 		? `${FORMAT_STYLES[lastFormat].label} बन रहा है…`
 		: status === 'done'
 			? `${FORMAT_STYLES[lastFormat].label} downloaded ✓`
 			: status === 'ready'
-				? 'Download के लिए format चुनें'
+				? (document.type === 'statutory_document'
+					? 'Statutory PDF download करें'
+					: document.type === 'get_all_documents'
+						? 'Merged PDF pack download करें'
+						: 'Download के लिए format चुनें')
 				: message.documentError;
 	return (
 		<Box mt={2} p={3} bg="white" border="1px solid" borderColor={status === 'error' ? 'red.200' : 'slate.200'} borderRadius="12px">
@@ -260,7 +266,7 @@ function DocumentCard({ message, onDownload }: { message: ChatMessage; onDownloa
 				</Box>
 			</HStack>
 			<HStack mt={2.5} spacing={2}>
-				{(['pdf', 'excel'] as const).map((format) => {
+				{formats.map((format) => {
 					const style = FORMAT_STYLES[format];
 					const isSuggested = format === document.format;
 					return (
@@ -279,7 +285,7 @@ function DocumentCard({ message, onDownload }: { message: ChatMessage; onDownloa
 							isDisabled={isWorking}
 							onClick={() => onDownload(format)}
 						>
-							{style.label}
+							{document.type === 'get_all_documents' ? 'Download pack' : style.label}
 						</Button>
 					);
 				})}
@@ -419,14 +425,31 @@ function AssistantWidget() {
 		getAssistantSession(sessionId)
 			.then((session) => {
 				if (cancelled) return;
-				setMessages(session.messages.map((message) => ({
+				const restored = session.messages.map((message) => ({
 					id: nextId++,
-					role: message.role,
+					role: message.role as 'user' | 'assistant',
 					text: message.content,
 					at: Date.now(),
 					document: message.document,
-					documentStatus: message.document ? 'ready' : undefined,
-				})));
+					documentStatus: message.document ? 'ready' as const : undefined,
+				}));
+				if (session.pendingAction && restored.length) {
+					const lastAssistant = [...restored].reverse().find((message) => message.role === 'assistant');
+					if (lastAssistant) {
+						lastAssistant.pendingAction = session.pendingAction;
+						lastAssistant.choices = [
+							{
+								label: 'Confirm',
+								plan: { type: session.pendingAction.toolName || 'confirm', confirm: true, pendingActionId: session.pendingAction.id },
+							},
+							{
+								label: 'Cancel',
+								plan: { type: 'cancel', pendingActionId: session.pendingAction.id },
+							},
+						];
+					}
+				}
+				setMessages(restored);
 			})
 			.catch(() => {
 				if (cancelled) return;

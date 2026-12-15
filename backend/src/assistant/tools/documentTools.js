@@ -9,15 +9,61 @@ const DOCUMENT_INTENTS = new Set([
   'bank_invoice',
   'payroll_run',
   'client_invoice',
+  'get_all_documents',
+  'cover_letter',
 ]);
+
+/** Same pack keys as Location → Get All Documents page (PDF merge). */
+const GET_ALL_DOCUMENTS_KEYS = [
+  'cover_letter',
+  'attendance',
+  'invoice',
+  'bank_invoice',
+  'wage_register',
+  'bank_statement',
+  'epf_ecr',
+  'esic',
+  'payment_confirmation_receipt',
+  'pf_provisional_challan',
+  'esic_transaction_details',
+  'esic_transaction_details_2',
+];
+
+const PACK_DOCUMENT_INTENTS = new Set(['get_all_documents', 'cover_letter']);
 
 function isDocumentIntent(intent) {
   return DOCUMENT_INTENTS.has(intent);
 }
 
+async function listAvailableDocuments(slots = {}, language = 'hi-IN') {
+  const month = slots.month || currentMonthInTimeZone();
+  const lines = [
+    language.startsWith('hi') ? 'Assistant इन documents को download करवा सकता है:' : 'I can prepare these documents:',
+    '• Get All Documents (location PDF pack — cover letter, attendance, invoice, bank, wage, ESIC, EPF, …)',
+    '• Cover letter · Statutory PDFs (ESIC / EPF / bank statement / challan)',
+    '• Payroll / Salary slip (PDF या Excel)',
+    '• Wage register (Form XVII) · Attendance register',
+    '• Bank invoice / NEFT letter · Client invoice',
+    '• Create bank invoice / payroll run batch (Confirm के बाद printed mark)',
+    '• Overtime set · Dashboard summary · Pending bank/payroll locations',
+    language.startsWith('hi')
+      ? `\nउदाहरण: "Madanganj location के ${month} के get all documents दो"`
+      : `\nExample: "Get all documents for Madanganj location for ${month}"`,
+  ];
+  return {
+    ok: true,
+    reply: lines.join('\n'),
+    source: 'data',
+    data: { documents: [...DOCUMENT_INTENTS, 'download_statutory'], month },
+    slots: { month, intent: 'list_documents' },
+  };
+}
+
 async function buildDocumentPlan(intent, slots = {}, language = 'hi-IN', user = null) {
   const month = slots.month || currentMonthInTimeZone();
-  const format = slots.format === 'excel' ? 'excel' : 'pdf';
+  const format = PACK_DOCUMENT_INTENTS.has(intent)
+    ? 'pdf'
+    : (slots.format === 'excel' ? 'excel' : 'pdf');
   let organizationId = slots.organizationId || null;
   let locationId = slots.locationId || null;
   let locationIds = Array.isArray(slots.locationIds) ? slots.locationIds.filter(Boolean) : [];
@@ -37,7 +83,7 @@ async function buildDocumentPlan(intent, slots = {}, language = 'hi-IN', user = 
   // Expand "all locations under org" when needed (payroll / salary slip too — for scope label)
   if (organizationId && !locationId && !locationIds.length
     && (locationScope === 'all_in_org'
-      || ['wage_register', 'attendance_register', 'bank_invoice', 'payroll', 'salary_slip'].includes(intent))) {
+      || ['wage_register', 'attendance_register', 'bank_invoice', 'payroll', 'salary_slip', 'get_all_documents', 'cover_letter'].includes(intent))) {
     const locs = await getLocationsByOrganizationId(organizationId, { status: 'active' });
     locationIds = locs.map((item) => item.id);
   }
@@ -48,7 +94,7 @@ async function buildDocumentPlan(intent, slots = {}, language = 'hi-IN', user = 
   }
 
   const multiLocation = locationIds.length > 1 || (locationScope === 'all_in_org' && locationIds.length >= 1);
-  const needsLocation = ['wage_register', 'attendance_register', 'bank_invoice', 'client_invoice'].includes(documentType);
+  const needsLocation = ['wage_register', 'attendance_register', 'bank_invoice', 'client_invoice', 'get_all_documents', 'cover_letter'].includes(documentType);
 
   if (documentType === 'client_invoice' && (!organizationId || (!locationId && locationIds.length !== 1))) {
     return {
@@ -96,7 +142,8 @@ async function buildDocumentPlan(intent, slots = {}, language = 'hi-IN', user = 
   }
 
   const orgLabel = organizationId ? (await getOrganizationById(organizationId))?.organizationName : '';
-  const locLabel = locationId ? (await getLocationById(locationId))?.name : '';
+  const locationMeta = locationId ? await getLocationById(locationId) : null;
+  const locLabel = locationMeta?.name || '';
   const empLabel = slots.employeeId ? (await getEmployeeById(slots.employeeId))?.name : '';
   const scopeLabel = multiLocation
     ? (language.startsWith('hi') ? `सभी locations (${locationIds.length})` : `all locations (${locationIds.length})`)
@@ -110,6 +157,8 @@ async function buildDocumentPlan(intent, slots = {}, language = 'hi-IN', user = 
     bank_invoice: `Bank invoice — ${scopeLabel || ''} — ${month}`,
     payroll_run: `Payroll run — ${scopeLabel || ''} — ${month}`,
     client_invoice: `Client invoice — ${locLabel || ''} — ${month}`,
+    get_all_documents: `Get All Documents — ${scopeLabel || ''} — ${month}`,
+    cover_letter: `Cover letter — ${scopeLabel || ''} — ${month}`,
   };
 
   const document = {
@@ -124,6 +173,19 @@ async function buildDocumentPlan(intent, slots = {}, language = 'hi-IN', user = 
     title: titles[documentType] || `${documentType} — ${month}`,
   };
   if (slots.batchId) document.batchId = slots.batchId;
+  if (PACK_DOCUMENT_INTENTS.has(documentType)) {
+    document.type = 'get_all_documents';
+    document.packDocuments = documentType === 'cover_letter' ? ['cover_letter'] : GET_ALL_DOCUMENTS_KEYS;
+    document.months = [month];
+    if (documentType === 'cover_letter') {
+      document.title = titles.cover_letter;
+    }
+    if (!multiLocation && locationMeta) {
+      document.locationName = locationMeta.name || locationMeta.workName || '';
+      document.locationOpNumber = locationMeta.opNumber || '';
+      document.locationAddress = locationMeta.address || '';
+    }
+  }
 
   // Same data gate as download: payroll API only returns employees with attendance in range
   if (user && ['salary_slip', 'payroll'].includes(documentType)) {
@@ -170,18 +232,28 @@ async function buildDocumentPlan(intent, slots = {}, language = 'hi-IN', user = 
     }
   }
 
-  // Per-location downloads only for registers / bank letter — payroll is one org-wide file
+  // Per-location downloads only for registers / bank letter / get-all pack — payroll is one org-wide file
   const perLocationDownload = multiLocation
-    && ['wage_register', 'attendance_register', 'bank_invoice'].includes(documentType);
+    && ['wage_register', 'attendance_register', 'bank_invoice', 'get_all_documents', 'cover_letter'].includes(documentType);
   const replyExtra = perLocationDownload && language.startsWith('hi')
     ? ` (${locationIds.length} locations — प्रत्येक location की अलग file download होगी।)`
     : (perLocationDownload ? ` (${locationIds.length} locations — one file per location.)` : '');
 
+  const downloadHint = PACK_DOCUMENT_INTENTS.has(documentType)
+    ? (documentType === 'cover_letter'
+      ? (language.startsWith('hi') ? 'Cover letter PDF download करें।' : 'Download the cover letter PDF.')
+      : (language.startsWith('hi')
+        ? 'Merged PDF pack download करें (cover letter, attendance, invoice, wage, ESIC, EPF, …)।'
+        : 'Download the merged PDF pack (cover letter, attendance, invoice, wage, ESIC, EPF, …).'))
+    : (language.startsWith('hi')
+      ? 'PDF/Excel download करें।'
+      : 'Choose PDF or Excel to download.');
+
   return {
     ok: true,
     reply: language.startsWith('hi')
-      ? `${document.title} तैयार है। PDF/Excel download करें।${replyExtra}`
-      : `${document.title} is ready. Choose PDF or Excel to download.${replyExtra}`,
+      ? `${document.title} तैयार है। ${downloadHint}${replyExtra}`
+      : `${document.title} is ready. ${downloadHint}${replyExtra}`,
     document,
     source: 'plan',
     slots: {
@@ -258,7 +330,9 @@ async function buildSalaryAmount(user, slots = {}, language = 'hi-IN') {
 
 module.exports = {
   DOCUMENT_INTENTS,
+  GET_ALL_DOCUMENTS_KEYS,
   isDocumentIntent,
+  listAvailableDocuments,
   buildDocumentPlan,
   buildSalaryAmount,
 };

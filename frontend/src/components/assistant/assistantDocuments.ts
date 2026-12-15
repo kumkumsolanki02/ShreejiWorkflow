@@ -21,6 +21,31 @@ import { exportInvoiceExcel, exportInvoicePdf } from '../../pages/Invoice/utils/
 import { getInvoicePreview, logInvoiceActivity, saveInvoice } from '../../services/invoiceService';
 import { addRowsSheet, addTableSheet, createWorkbook, downloadWorkbook } from '../../utils/excelOutput';
 import { finishPdf } from '../../utils/pdfOutput';
+import { listOrganizationLocations } from '../../services/locationService';
+import {
+  downloadLocationDocumentsPack,
+  type PackDocumentKey,
+} from '../../pages/Organizations/utils/locationDocumentsPack';
+import {
+  fetchStatutoryDocumentBlob,
+  type StatutoryDocType,
+} from '../../services/statutoryDocumentService';
+import { downloadBlob } from '../../utils/pdfOutput';
+
+const DEFAULT_PACK_DOCUMENTS: PackDocumentKey[] = [
+  'cover_letter',
+  'attendance',
+  'invoice',
+  'bank_invoice',
+  'wage_register',
+  'bank_statement',
+  'epf_ecr',
+  'esic',
+  'payment_confirmation_receipt',
+  'pf_provisional_challan',
+  'esic_transaction_details',
+  'esic_transaction_details_2',
+];
 
 export class EmptyDocumentError extends Error {}
 
@@ -243,10 +268,82 @@ async function downloadAttendanceRegisterForLocation(document: AssistantDocument
   else await exportRegisterPdf(filtered, 'download', options);
 }
 
+async function downloadGetAllDocuments(document: AssistantDocument) {
+  const { organizationId, locationId, locationIds, month, months, packDocuments } = document;
+  if (!organizationId) throw new Error('Organization is required for Get All Documents.');
+  const ids = (locationIds?.length ? locationIds : locationId ? [locationId] : []).filter(Boolean) as string[];
+  if (!ids.length) throw new Error('Location is required for Get All Documents.');
+  const packMonths = (months?.length ? months : month ? [month] : []).filter(Boolean);
+  if (!packMonths.length) throw new Error('Month is required for Get All Documents.');
+  const documents = (packDocuments?.length ? packDocuments : DEFAULT_PACK_DOCUMENTS) as PackDocumentKey[];
+
+  const locationList = ids.length > 1 || (!document.locationName && !document.locationAddress)
+    ? await listOrganizationLocations(organizationId, { status: 'all', limit: 500 }).catch(() => null)
+    : null;
+  const byId = new Map((locationList?.locations || []).map((item) => [item.id, item]));
+
+  let downloaded = 0;
+  let lastError: Error | null = null;
+  for (const id of ids) {
+    try {
+      const location = byId.get(id);
+      const result = await downloadLocationDocumentsPack({
+        organizationId,
+        locationId: id,
+        locationName: (ids.length === 1 ? document.locationName : null) || location?.name || undefined,
+        locationOpNumber: (ids.length === 1 ? document.locationOpNumber : null) || location?.opNumber || undefined,
+        locationAddress: (ids.length === 1 ? document.locationAddress : null) || location?.address || undefined,
+        months: packMonths,
+        documents,
+        action: 'download',
+      });
+      if (result.downloaded === 0) {
+        throw new EmptyDocumentError(
+          result.skipped.length
+            ? `इस location के लिए कोई document नहीं बना (${result.skipped.slice(0, 3).join(', ')}${result.skipped.length > 3 ? '…' : ''})।`
+            : 'इस location के लिए कोई document नहीं बना।',
+        );
+      }
+      downloaded += 1;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+      if (!(error instanceof EmptyDocumentError)) throw error;
+    }
+  }
+  if (downloaded === 0 && lastError) throw lastError;
+}
+
+async function downloadStatutoryDocument(document: AssistantDocument) {
+  const { organizationId, locationId, month, docType } = document;
+  if (!organizationId || !locationId) throw new Error('Location is required for this statutory document.');
+  if (!docType) throw new Error('Statutory document type is required.');
+  const blob = await fetchStatutoryDocumentBlob({
+    organizationId,
+    locationId,
+    month,
+    docType: docType as StatutoryDocType,
+    fileName: `${docType}-${month}.pdf`,
+  });
+  if (!(blob instanceof Blob) || blob.size === 0) {
+    throw new EmptyDocumentError('इस location के लिए यह statutory PDF नहीं मिला।');
+  }
+  downloadBlob(blob, `${docType}-${slug(document.locationName || locationId)}-${month}.pdf`);
+}
+
 /** Fetches the data for a document the assistant planned and downloads it with the dashboard's own exporters. */
 export async function downloadAssistantDocument(document: AssistantDocument) {
   const { type, format, month, organizationId, locationId, locationIds, employeeIds, title } = document;
   const { fromDate, toDate } = monthRange(month);
+
+  if (type === 'get_all_documents') {
+    await downloadGetAllDocuments(document);
+    return;
+  }
+
+  if (type === 'statutory_document') {
+    await downloadStatutoryDocument(document);
+    return;
+  }
 
   if (type === 'bank_invoice') {
     await downloadBankInvoice(document);

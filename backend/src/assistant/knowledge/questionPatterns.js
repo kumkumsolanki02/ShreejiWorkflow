@@ -26,6 +26,7 @@ const RESERVED_NAMES = new Set([
   'dashboard', 'please', 'krpya', 'mujhe', 'do', 'de', 'chahie', 'चाहिए',
   'present', 'absent', 'mark', 'maar', 'pdf', 'excel', 'download', 'generate',
   'confirm', 'cancel', 'yes', 'no', 'ok', 'okay', 'haan', 'nahi',
+  'documents', 'document', 'docs', 'pack', 'दस्तावेज',
 ]);
 
 function isReservedName(value) {
@@ -139,11 +140,23 @@ const QUESTION_PATTERNS = [
     ],
   },
   {
+    intent: 'count_bank_invoice_locations',
+    confidence: 0.98,
+    entity: null,
+    outputMode: 'count',
+    patterns: [
+      /(?:कितनी|कितने|kitni|kitne|how\s+many|count).{0,40}(?:location|locations|लोकेशन).{0,50}(?:bank\s*invoice|bank\s*letter|neft).{0,40}(?:pending|ban|बन|sakta|सकता)?/iu,
+      /(?:pending).{0,25}(?:bank\s*invoice|bank\s*letter|neft).{0,30}(?:location|locations|लोकेशन)/iu,
+      /(?:bank\s*invoice|bank\s*letter|neft).{0,40}(?:pending).{0,30}(?:location|locations|लोकेशन)/iu,
+      /(?:location|locations|लोकेशन).{0,25}(?:ka|ki|ke|का|की|के).{0,15}(?:bank\s*invoice|bank\s*letter|neft).{0,30}(?:pending|ban|बन|sakta|सकता)/iu,
+    ],
+  },
+  {
     intent: 'count_locations',
     confidence: 0.97,
     entity: 'organization',
     outputMode: 'count',
-    forbid: ['employee', 'employees', 'कर्मचारी', 'payroll', 'salary', 'attendance', 'slip', 'petrol', 'patrol'],
+    forbid: ['employee', 'employees', 'कर्मचारी', 'payroll', 'salary', 'attendance', 'slip', 'petrol', 'patrol', 'bank invoice', 'bank letter', 'neft'],
     patterns: [
       /(?:कितने|कितनी|कितना|kitne|kitni|kitna|how\s+many|count|संख्या)\s+(?:active\s+|inactive\s+|deactive\s+)?(?:location|locations|लोकेशन|sites?)/iu,
       /(?:location|locations|लोकेशन|sites?).{0,25}(?:कितने|कितनी|कितना|kitne|kitni|kitna|count|संख्या)\b/iu,
@@ -193,6 +206,142 @@ const QUESTION_PATTERNS = [
       /(?:location|लोकेशन|organization|org|कंपनी).{0,50}(?:कितने|कितनी|kitne|kitni|how\s+many|count).{0,25}(?:employee|employees|कर्मचारी)/iu,
       /(?:में|me)\s+(?:कितने|कितनी|kitne|kitni)\s+(?:active\s+)?(?:employee|employees|कर्मचारी)/iu,
       /(?:organization|org|कंपनी).{0,60}(?:active\s+)?(?:employee|employees|कर्मचारी).{0,20}(?:कितने|कितनी|kitne|kitni|count)/iu,
+    ],
+  },
+  {
+    intent: 'list_bank_batches',
+    confidence: 0.97,
+    entity: null,
+    outputMode: 'list',
+    patterns: [
+      /(?:list|show|history|बताओ).{0,25}(?:bank\s*invoice|bank\s*letter)\s*batches?/iu,
+      /(?:bank\s*invoice|bank\s*letter)\s*batches?(?:\s|$)/iu,
+      /(?:printed\s+)?(?:bank\s*invoice|bank\s*letter)\s+history/iu,
+    ],
+  },
+  {
+    intent: 'create_bank_invoice_batch',
+    confidence: 0.97,
+    entity: 'location',
+    outputMode: null,
+    patterns: [
+      /(?:create|generate|print|बनाओ|निकालो).{0,40}(?:bank\s*invoice|bank\s*letter|neft).{0,20}(?:batch)?/iu,
+      /(?:bank\s*invoice|bank\s*letter|neft).{0,30}(?:batch\s*(?:बनाओ|create|generate)|print\s*karo|printed\s*mark)/iu,
+    ],
+  },
+  {
+    intent: 'create_payroll_run_batch',
+    confidence: 0.97,
+    entity: 'location',
+    outputMode: null,
+    patterns: [
+      /(?:create|generate|print|बनाओ).{0,30}(?:payroll\s*run|payroll\s*batch)/iu,
+      /(?:payroll\s*run|payroll\s*batch).{0,30}(?:create|generate|print|बनाओ|printed)/iu,
+    ],
+  },
+  {
+    intent: 'set_overtime',
+    confidence: 0.97,
+    entity: 'employee',
+    outputMode: null,
+    patterns: [
+      /(?:overtime|ओवरटाइम|\bot\b).{0,40}(?:set|laga|लगा|hours|घंटे|clear|0)/iu,
+      /(?:set|laga|लगा|clear).{0,20}(?:overtime|ओवरटाइम|\bot\b)/iu,
+      /(\d+(?:\.\d{1,2})?)\s*(?:hours?|hrs?|घंटे).{0,30}(?:overtime|ओवरटाइम|\bot\b)/iu,
+    ],
+  },
+  {
+    intent: 'dashboard_summary',
+    confidence: 0.96,
+    entity: null,
+    outputMode: null,
+    forbid: ['attendance', 'अटेंडेंस', 'employee', 'payroll', 'invoice'],
+    patterns: [
+      /(?:dashboard|डैशबोर्ड).{0,30}(?:summary|overview|status|details|बताओ|सारांश)/iu,
+      /(?:dashboard|डैशबोर्ड)\s*(?:दो|दे|do)?$/iu,
+    ],
+  },
+  {
+    intent: 'download_statutory',
+    confidence: 0.98,
+    entity: 'location',
+    outputMode: null,
+    // Employee "ESIC number" stays get_employee_field — this is the statutory PDF
+    forbid: ['esic number', 'esi number', 'esic no', 'esi no', 'ईएसआईसी नंबर', 'ईएसआई नंबर'],
+    // Prefer statutory PDF — Latin "do" + Hindi "दो"
+    patterns: [
+      /(?:download|दो|दे|\bdo\b|\bde\b|pdf|statement|document).{0,30}(?:esic|epf|ecr|bank\s*statement|pf\s*challan|payment\s*confirmation)/iu,
+      /(?:esic|epf\s*ecr|\becr\b|bank\s*statement|pf\s*(?:provisional\s*)?challan|payment\s*confirmation\s*receipt)(?!\s*number|\s*no\b).{0,40}(?:दो|दे|\bdo\b|\bde\b|download|pdf|statement|document|चाहिए|chahie)/iu,
+      /(?:मुझे|mujhe|please|कृपया).{0,20}(?:esic|epf|ecr|bank\s*statement|pf\s*challan)(?!\s*number|\s*no\b)/iu,
+      /(?:esic\s*statement|esic\s*transaction\s*details|epf\s*ecr|pf\s*provisional\s*challan)/iu,
+      /(?:^|\s)(?:esic|epf|ecr)(?:\s+statement)?\s*(?:दो|दे|\bdo\b|\bde\b|download)?\s*$/iu,
+    ],
+  },
+  {
+    intent: 'list_statutory_documents',
+    confidence: 0.96,
+    entity: null,
+    outputMode: 'list',
+    patterns: [
+      /(?:list|show|बताओ).{0,25}(?:statutory|esic|epf).{0,20}(?:documents?|pdfs?|files?)/iu,
+      /(?:statutory).{0,20}(?:documents?|pdfs?|files?|list)/iu,
+    ],
+  },
+  {
+    intent: 'list_payroll_batches',
+    confidence: 0.95,
+    entity: null,
+    outputMode: 'list',
+    patterns: [
+      /(?:list|show|history).{0,25}(?:payroll\s*runs?|payroll\s*batches?)/iu,
+      /(?:payroll\s*runs?|payroll\s*batches?)\s*(?:list|history|बताओ)?/iu,
+    ],
+  },
+  {
+    intent: 'summarize_bank_payments',
+    confidence: 0.95,
+    entity: 'location',
+    outputMode: null,
+    patterns: [
+      /(?:bank\s*payments?|neft).{0,30}(?:summary|kitna|कितना|missing|total)/iu,
+      /(?:missing\s*bank\s*details)/iu,
+    ],
+  },
+  {
+    intent: 'cover_letter',
+    confidence: 0.96,
+    entity: 'location',
+    outputMode: null,
+    patterns: [
+      /(?:cover\s*letter|ra\s*bill\s*letter|कवर\s*लेटर)/iu,
+    ],
+  },
+  {
+    // Before client_invoice / individual docs — "get all documents" must not become invoice
+    intent: 'get_all_documents',
+    confidence: 0.98,
+    entity: 'location',
+    outputMode: null,
+    patterns: [
+      /(?:get\s*all\s*docs?(?:uments?)?|getall\s*docs?(?:uments?)?)/iu,
+      /(?:all|सभी|सारे|sabhi|saare)\s+(?:docs?(?:uments?)?|दस्तावेज)/iu,
+      /(?:(?:get\s*)?all|सभी|सारे|sabhi|saare).{0,20}(?:docs?(?:uments?)?|दस्तावेज)\s*(?:pack|bundle)?\s*(?:दो|दे|do|download|चाहिए|chahie)?/iu,
+      /(?:location|लोकेशन).{0,50}(?:get\s*all|सभी|सारे|all).{0,20}(?:docs?(?:uments?)?|दस्तावेज)/iu,
+      /(?:get\s*all|सभी|सारे|all).{0,20}(?:docs?(?:uments?)?|दस्तावेज).{0,40}(?:location|लोकेशन)/iu,
+      /(?:january|february|march|april|may|june|july|august|september|october|november|december|month).{0,40}(?:get\s*all|सभी|सारे).{0,20}(?:docs?(?:uments?)?)/iu,
+    ],
+  },
+  {
+    intent: 'list_documents',
+    confidence: 0.97,
+    entity: null,
+    outputMode: 'list',
+    patterns: [
+      /(?:list|available|kaunse|कौन\s*से|which)\s+(?:docs?(?:uments?)?|दस्तावेज)/iu,
+      /(?:docs?(?:uments?)?|दस्तावेज).{0,25}(?:list|types|available|क्या\s*क्या|kya\s*kya)/iu,
+      /(?:kya\s*kya|क्या\s*क्या)\s+(?:docs?(?:uments?)?|दस्तावेज)/iu,
+      /(?:which|kaunse|कौन\s*से).{0,30}(?:docs?(?:uments?)?).{0,30}(?:download|available|can\s+you)/iu,
+      /(?:docs?(?:uments?)?).{0,20}(?:can\s+you|available|support)/iu,
     ],
   },
   {

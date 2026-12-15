@@ -268,6 +268,124 @@ const INTENTS = [
     ],
   },
   {
+    id: 'cover_letter',
+    weight: 7,
+    phrases: [
+      'cover letter', 'cover letter दो', 'ra bill letter', 'cover letter download',
+      'कवर लेटर', 'cover letter pdf', 'location ka cover letter',
+    ],
+  },
+  {
+    id: 'count_bank_invoice_locations',
+    weight: 7,
+    phrases: [
+      'pending bank invoice locations', 'kitni locations ka bank invoice',
+      'kitni locations ka bank letter', 'pending bank locations',
+      'bank invoice pending locations', 'kitni locations bank invoice pending',
+      'कितनी location का bank invoice', 'bank invoice बन सकता',
+    ],
+  },
+  {
+    id: 'summarize_bank_payments',
+    weight: 6,
+    phrases: [
+      'bank payments summary', 'bank payment summary', 'missing bank details',
+      'bank details missing', 'neft summary', 'bank payments बताओ',
+      'bank payment कितना', 'kitna bank payment',
+    ],
+  },
+  {
+    id: 'dashboard_summary',
+    weight: 6,
+    phrases: [
+      'dashboard summary', 'dashboard details', 'dashboard बताओ', 'dashboard status',
+      'आज की summary', 'today summary', 'dashboard overview', 'डैशबोर्ड सारांश',
+    ],
+  },
+  {
+    id: 'list_statutory_documents',
+    weight: 7,
+    phrases: [
+      'statutory documents', 'statutory list', 'esic documents list', 'epf documents list',
+      'statutory pdfs', 'statutory files', 'list statutory', 'statutory बताओ',
+    ],
+  },
+  {
+    id: 'download_statutory',
+    weight: 8,
+    phrases: [
+      'esic statement', 'esic pdf', 'epf ecr', 'ecr pdf', 'bank statement pdf',
+      'pf challan', 'pf provisional challan', 'payment confirmation receipt',
+      'esic transaction details', 'download esic', 'download ecr', 'download bank statement',
+      'esic दो', 'esic do', 'ecr दो', 'ecr do', 'mujhe esic', 'मुझे esic',
+      'esic document', 'epf document', 'ईएसआईसी', 'ईपीएफ',
+    ],
+  },
+  {
+    id: 'list_bank_batches',
+    weight: 6,
+    phrases: [
+      'bank invoice batches', 'bank batches', 'printed bank invoices', 'bank invoice history',
+      'bank letter batches', 'list bank batches',
+    ],
+  },
+  {
+    id: 'list_payroll_batches',
+    weight: 6,
+    phrases: [
+      'payroll batches', 'payroll runs list', 'printed payroll', 'payroll history',
+      'list payroll runs', 'payroll run batches',
+    ],
+  },
+  {
+    id: 'set_overtime',
+    weight: 8,
+    phrases: [
+      'overtime', 'overtime set', 'overtime लगा', 'ot set', 'ot hours', 'ओवरटाइम',
+      'overtime hours', 'set overtime', 'overtime clear', 'ot clear',
+    ],
+  },
+  {
+    id: 'create_bank_invoice_batch',
+    weight: 8,
+    phrases: [
+      'create bank invoice batch', 'bank invoice print', 'bank invoice batch बनाओ',
+      'print bank invoice', 'bank letter print करो', 'bank invoice generate and print',
+      'bank invoice batch', 'create bank letter batch', 'bank invoice printed mark',
+    ],
+  },
+  {
+    id: 'create_payroll_run_batch',
+    weight: 8,
+    phrases: [
+      'create payroll run', 'payroll run batch', 'print payroll run', 'payroll batch बनाओ',
+      'create payroll batch', 'payroll run generate', 'payroll printed mark',
+      'payroll run बनाओ', 'payroll run print करो',
+    ],
+  },
+  {
+    id: 'get_all_documents',
+    weight: 8,
+    phrases: [
+      'get all documents', 'get all docs', 'get all document', 'all documents', 'all docs',
+      'सभी documents', 'सारे documents', 'सभी docs', 'सारे docs', 'get all pdf',
+      'documents pack', 'document pack', 'location ke saare documents',
+      'location के सारे documents', 'saare documents', 'sabhi documents',
+      'getall documents', 'get all document pack',
+      'सभी दस्तावेज', 'सारे दस्तावेज', 'all documents download',
+      'get all documents दो', 'get all docs दो', 'saare documents do', 'sabhi documents do',
+    ],
+  },
+  {
+    id: 'list_documents',
+    weight: 6,
+    phrases: [
+      'list documents', 'documents list', 'available documents', 'kaunse documents',
+      'कौन से documents', 'क्या documents', 'which documents', 'document types',
+      'documents क्या क्या', 'kya kya documents', 'documents ke types',
+    ],
+  },
+  {
     id: 'salary_amount',
     weight: 5,
     phrases: [
