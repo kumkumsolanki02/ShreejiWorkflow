@@ -1,8 +1,11 @@
-import { degrees, PDFDocument } from 'pdf-lib';
+import { degrees, PDFDocument, type PDFPage } from 'pdf-lib';
 
 type PdfDocument = InstanceType<typeof import('jspdf').jsPDF>;
 
 export type PdfAction = 'download' | 'print' | 'blob';
+
+const A4_PORTRAIT = { width: 595.28, height: 841.89 };
+const A4_LANDSCAPE = { width: 841.89, height: 595.28 };
 
 /**
  * Landscape A4 is drawn first, then each page is rotated onto portrait A4
@@ -26,6 +29,89 @@ export async function rotateLandscapeToPortraitA4(landscapeBlob: Blob): Promise<
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return new Blob([copy], { type: 'application/pdf' });
+}
+
+/**
+ * Draw one source page onto an A4 sheet (portrait or landscape), scaled down
+ * so challan / ECR / Letter-size uploads are not cropped when printing.
+ *
+ * PDF `/Rotate` is clockwise; pdf-lib `drawPage({ rotate })` is counterclockwise,
+ * so we bake the opposite angle. Applying `/Rotate` as-is made ECR pages appear upside-down.
+ */
+async function drawSourcePageFittedToA4(
+  output: Awaited<ReturnType<typeof PDFDocument.create>>,
+  sourcePage: PDFPage,
+  margin = 10,
+) {
+  // PDF page Rotate is clockwise degrees.
+  const pageRotateCw = ((Number(sourcePage.getRotation()?.angle) || 0) % 360 + 360) % 360;
+  // embedPages ignores /Rotate (raw media content). Convert CW → CCW for drawPage.
+  const drawRotateCcw = (360 - pageRotateCw) % 360;
+  const size = sourcePage.getSize();
+  const mediaW = size.width;
+  const mediaH = size.height;
+  const visualW = pageRotateCw === 90 || pageRotateCw === 270 ? mediaH : mediaW;
+  const visualH = pageRotateCw === 90 || pageRotateCw === 270 ? mediaW : mediaH;
+  const target = visualW > visualH ? A4_LANDSCAPE : A4_PORTRAIT;
+  const maxW = target.width - margin * 2;
+  const maxH = target.height - margin * 2;
+  const scale = Math.min(maxW / visualW, maxH / visualH, 1);
+  const drawVisualW = visualW * scale;
+  const drawVisualH = visualH * scale;
+  const offsetX = (target.width - drawVisualW) / 2;
+  const offsetY = (target.height - drawVisualH) / 2;
+  const [embedded] = await output.embedPages([sourcePage]);
+  const page = output.addPage([target.width, target.height]);
+
+  if (drawRotateCcw === 90) {
+    page.drawPage(embedded, {
+      x: offsetX + drawVisualW,
+      y: offsetY,
+      xScale: scale,
+      yScale: scale,
+      rotate: degrees(90),
+    });
+    return;
+  }
+  if (drawRotateCcw === 270) {
+    page.drawPage(embedded, {
+      x: offsetX,
+      y: offsetY + drawVisualH,
+      xScale: scale,
+      yScale: scale,
+      rotate: degrees(270),
+    });
+    return;
+  }
+  if (drawRotateCcw === 180) {
+    page.drawPage(embedded, {
+      x: offsetX + drawVisualW,
+      y: offsetY + drawVisualH,
+      xScale: scale,
+      yScale: scale,
+      rotate: degrees(180),
+    });
+    return;
+  }
+
+  page.drawPage(embedded, {
+    x: offsetX,
+    y: offsetY,
+    xScale: scale,
+    yScale: scale,
+  });
+}
+
+/** Append every page from `source` onto `output`, each fitted onto an A4 sheet. */
+export async function appendPdfPagesFittedToA4(
+  output: Awaited<ReturnType<typeof PDFDocument.create>>,
+  source: Awaited<ReturnType<typeof PDFDocument.load>>,
+  margin = 10,
+) {
+  const count = source.getPageCount();
+  for (let index = 0; index < count; index += 1) {
+    await drawSourcePageFittedToA4(output, source.getPage(index), margin);
+  }
 }
 
 /** Triggers a real file download from a Blob (more reliable than rapid successive doc.save calls). */

@@ -37,7 +37,7 @@ function CoverLetterSettingsPanel() {
 		<DocumentSettingsLayout
 			icon={<Text as="span" fontSize="sm" fontWeight="800" lineHeight="1">✉</Text>}
 			title="Cover letter"
-			subtitle="Opening letter and labour-payment undertaking for Location → Get all documents. To, uses the organization address. {workTitle} uses the location address. Invoice date, RA bill and LOA come from the location invoice."
+			subtitle="Opening letter and labour-payment undertaking for Location → Get all documents. To, uses the organization address. {workTitle} uses Invoice setup Name of work, or the location work name. Invoice date, RA bill and LOA come from the location invoice."
 			isLoading={settings.isLoading}
 			isSaving={settings.isSaving}
 			isDirty={settings.isDirty}

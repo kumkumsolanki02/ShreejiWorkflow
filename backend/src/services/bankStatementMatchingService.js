@@ -847,7 +847,27 @@ function matchBankTransaction(txInput, index) {
       : [];
     const nameCandidates = exactNameHits.length ? exactNameHits : fuzzyHits;
 
-    if (nameCandidates.length > 0) {
+    if (nameCandidates.length === 1) {
+      // Unique employee name: confirm for Get All Documents even when master bank account
+      // is outdated vs the statement (common after NEFT account changes).
+      const winner = nameCandidates[0];
+      return buildMatchResult({
+        status: MATCH_STATUS.EXACT_MATCH,
+        matchedEntry: winner,
+        matchingLevel: 3,
+        matchingMethod: MATCHING_METHOD.NAME_LOCATION_SUPPORTING,
+        confidenceScore: 80,
+        matchedAccountNumber: tx.accountNumber,
+        matchedIFSC: tx.ifsc || winner.normIfsc || null,
+        matchingReasons: [
+          `Unique employee name ("${normName}") matched; statement account (${tx.accountNumber}) differs from master account — confirmed for location documents`,
+        ],
+        reviewStatus: REVIEW_STATUS.CONFIRMED,
+        candidateEntries: nameCandidates,
+      });
+    }
+
+    if (nameCandidates.length > 1) {
       return buildMatchResult({
         status: MATCH_STATUS.REVIEW_REQUIRED,
         matchingLevel: 2,
@@ -963,7 +983,29 @@ function matchBankTransaction(txInput, index) {
         });
       }
 
-      // Name-only match (no reliable location or location did not match) — NEVER auto-confirm!
+      // Unique name + supporting wage/IFSC/phone — confirm without location text on the statement.
+      if (exactNameCandidates.length === 1) {
+        const winner = exactNameCandidates[0];
+        const support = evaluateSupportingDetails(tx, winner);
+        if (support.length > 0) {
+          return buildMatchResult({
+            status: MATCH_STATUS.EXACT_MATCH,
+            matchedEntry: winner,
+            matchingLevel: 3,
+            matchingMethod: MATCHING_METHOD.NAME_LOCATION_SUPPORTING,
+            confidenceScore: 82,
+            matchedAccountNumber: winner.normAccount || null,
+            matchedIFSC: winner.normIfsc || tx.ifsc || null,
+            matchingReasons: [
+              `Unique normalized name ("${effectiveNormName}") matched with supporting evidence`,
+              ...support,
+            ],
+            reviewStatus: REVIEW_STATUS.CONFIRMED,
+          });
+        }
+      }
+
+      // Name-only match (no reliable location or location did not match)
       const reasons = [
         exactNameCandidates.length > 1
           ? `Multiple employees (${exactNameCandidates.length}) share normalized name "${effectiveNormName}" and reliable location/account confirmation is missing`

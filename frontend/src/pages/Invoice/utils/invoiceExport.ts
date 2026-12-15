@@ -15,56 +15,65 @@ function letterheadAddressLines(settings: InvoiceSettings) {
 	});
 }
 
-export async function exportInvoicePdf(invoice: InvoiceDocument, action: PdfAction = 'download') {
-	const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
-	const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+type JsPdfDoc = InstanceType<typeof import('jspdf').jsPDF> & { lastAutoTable?: { finalY: number } };
+
+/** Draw the full invoice once at a given density scale; returns whether it stayed on one A4 page. */
+async function drawInvoicePdfPage(
+	doc: JsPdfDoc,
+	invoice: InvoiceDocument,
+	autoTable: typeof import('jspdf-autotable').default,
+	scale: number,
+	signature: Awaited<ReturnType<typeof loadSignatureImage>>,
+) {
 	const pageWidth = doc.internal.pageSize.getWidth();
 	const pageHeight = doc.internal.pageSize.getHeight();
-	const margin = 18;
+	const margin = Math.max(10, 18 * scale);
 	const center = pageWidth / 2;
 	const textWidth = pageWidth - margin * 2;
 	const header = headerLines(invoice);
 	const { rows, summary, words } = tableRows(invoice);
 	const { settings } = invoice;
-	let y = 16;
+	const lineGap = Math.max(3.4, 4.6 * scale);
+	const tableFont = Math.max(6.2, 8.5 * scale);
+	const tablePad = Math.max(0.55, 1.4 * scale);
+	let y = Math.max(10, 16 * scale);
 
 	const companyName = (settings.companyName || '').trim();
 	const phone = (settings.phone || '').trim();
 	const email = (settings.email || '').trim();
 	if (companyName) {
 		doc.setFont('helvetica', 'bold');
-		doc.setFontSize(16);
-		const fitted = Math.min(16, (16 * textWidth) / Math.max(doc.getTextWidth(companyName), 1));
-		doc.setFontSize(fitted);
+		const nameSize = Math.min(16 * scale, (16 * scale * textWidth) / Math.max(doc.getTextWidth(companyName) || 1, 1));
+		doc.setFontSize(Math.max(10, nameSize));
 		doc.text(companyName, center, y, { align: 'center' });
-		y += 6;
+		y += Math.max(4.5, 6 * scale);
 	}
 	doc.setFont('helvetica', 'normal');
-	doc.setFontSize(9.5);
+	doc.setFontSize(Math.max(7.2, 9.5 * scale));
 	const addressLines = letterheadAddressLines(settings);
 	addressLines.forEach((line) => {
 		const wrapped = doc.splitTextToSize(line, textWidth) as string[];
 		doc.text(wrapped, center, y, { align: 'center' });
-		y += wrapped.length * 4.6;
+		y += wrapped.length * lineGap;
 	});
 	if (addressLines.length === 0 && phone) {
 		doc.text(`Mob-${phone}`, center, y, { align: 'center' });
-		y += 4.6;
+		y += lineGap;
 	}
 	if (email) {
-		doc.setFontSize(10);
-		doc.text(`Mail to:- ${email}`, center, y + 0.4, { align: 'center' });
-		y += 5;
+		doc.setFontSize(Math.max(7.5, 10 * scale));
+		doc.text(`Mail to:- ${email}`, center, y + 0.3, { align: 'center' });
+		y += Math.max(3.8, 5 * scale);
 	}
 	doc.setLineWidth(0.6);
 	doc.line(margin - 2, y, pageWidth - margin + 2, y);
 	doc.setLineWidth(0.2);
 	doc.line(margin - 2, y + 1, pageWidth - margin + 2, y + 1);
-	y += 8;
+	y += Math.max(5, 8 * scale);
 
 	const underlined = (value: string, size: number) => {
 		doc.setFont('helvetica', 'bold');
-		doc.setFontSize(size);
+		doc.setFontSize(Math.max(7.5, size * scale));
 		doc.text(value, center, y, { align: 'center' });
 		const width = doc.getTextWidth(value);
 		doc.setLineWidth(0.3);
@@ -73,18 +82,18 @@ export async function exportInvoicePdf(invoice: InvoiceDocument, action: PdfActi
 	const leftLine = (value: string, size = 9.5) => {
 		if (!value) return;
 		doc.setFont('helvetica', 'bold');
-		doc.setFontSize(size);
+		doc.setFontSize(Math.max(7.2, size * scale));
 		const lines = doc.splitTextToSize(value, pageWidth - margin * 2) as string[];
 		doc.text(lines, margin, y);
-		y += lines.length * 4.6 + 3;
+		y += lines.length * lineGap + Math.max(1.5, 3 * scale);
 	};
 
 	underlined(header.title, 12);
-	y += 8;
+	y += Math.max(5, 8 * scale);
 	underlined(header.invoiceLine, 9.5);
-	y += 9;
+	y += Math.max(5.5, 9 * scale);
 	leftLine(header.party);
-	y += 2;
+	y += Math.max(1, 2 * scale);
 	leftLine(header.work);
 	leftLine(header.loa, 10.5);
 	leftLine(header.period, 10.5);
@@ -102,21 +111,37 @@ export async function exportInvoicePdf(invoice: InvoiceDocument, action: PdfActi
 	});
 	summary.forEach((line, index) => {
 		const cells: CellInput[] = [];
-		if (index === 0) cells.push({ content: words, colSpan: 2, rowSpan: summary.length, styles: { valign: 'middle', fontStyle: 'bold', fontSize: 9 } });
+		if (index === 0) {
+			cells.push({
+				content: words,
+				colSpan: 2,
+				rowSpan: summary.length,
+				styles: { valign: 'middle', fontStyle: 'bold', fontSize: Math.max(6.5, 9 * scale) },
+			});
+		}
 		cells.push({ content: line.label, colSpan: 3, styles: { halign: 'center', fontStyle: line.isFinal ? 'bold' : 'normal' } });
 		cells.push({ content: line.amount, styles: { halign: 'right', fontStyle: 'bold' } });
 		bodyRows.push(cells);
 	});
 
-	// Leave room under the table so the e-sign stays on the same page as the invoice body.
-	const signatureBottomReserve = 58;
+	// Keep e-sign on the same page — shrink reserve when the table is dense.
+	const signatureBottomReserve = Math.max(28, 52 * scale);
 	autoTable(doc, {
 		startY: y,
 		margin: { left: margin, right: margin, bottom: margin + signatureBottomReserve },
 		theme: 'grid',
 		head: [TABLE_HEADINGS],
 		body: bodyRows,
-		styles: { font: 'helvetica', fontSize: 8.5, cellPadding: 1.4, textColor: 20, lineColor: 20, lineWidth: 0.25, valign: 'middle', overflow: 'linebreak' },
+		styles: {
+			font: 'helvetica',
+			fontSize: tableFont,
+			cellPadding: tablePad,
+			textColor: 20,
+			lineColor: 20,
+			lineWidth: 0.25,
+			valign: 'middle',
+			overflow: 'linebreak',
+		},
 		headStyles: { fillColor: [255, 255, 255], textColor: 20, fontStyle: 'normal', halign: 'center' },
 		columnStyles: {
 			0: { halign: 'center', cellWidth: 13 },
@@ -126,36 +151,33 @@ export async function exportInvoicePdf(invoice: InvoiceDocument, action: PdfActi
 			4: { halign: 'center', cellWidth: 24 },
 			5: { halign: 'right', cellWidth: 29 },
 		},
+		// Never spill the breakup table onto page 2 — denser scale handles overflow.
+		pageBreak: 'avoid',
+		rowPageBreak: 'avoid',
 	});
 
-	y = ((doc as InstanceType<typeof jsPDF> & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 6;
+	y = (doc.lastAutoTable?.finalY ?? y) + Math.max(3, 6 * scale);
 	const right = pageWidth - margin;
-	const { signatoryCompany, signatoryTitle, signatureImage } = settings;
-	const signature = await loadSignatureImage(signatureImage);
-
+	const { signatoryCompany, signatoryTitle } = settings;
 	const companyLine = signatoryCompany?.trim() || '';
 	const titleLine = signatoryTitle?.trim() || '';
-	const textReserve = (companyLine ? 5 : 0) + (titleLine ? 8 : 0) + 4;
-	let maxWidth = 110;
-	let maxHeight = 42;
+	const textReserve = (companyLine ? 5 * scale : 0) + (titleLine ? 8 * scale : 0) + 4;
+	let maxWidth = Math.max(70, 110 * scale);
+	let maxHeight = Math.max(18, 42 * scale);
 	const available = pageHeight - margin - y;
 
-	// Prefer same page: shrink the image slightly if the leftover space is tight.
-	if (signature && textReserve + maxHeight + 4 > available && available > 24) {
-		const forImage = Math.max(18, available - textReserve - 4);
+	if (signature && textReserve + maxHeight + 4 > available && available > 18) {
+		const forImage = Math.max(14, available - textReserve - 4);
 		maxHeight = Math.min(maxHeight, forImage);
 		maxWidth = Math.min(maxWidth, forImage * 2.8);
-	} else if (available < 24) {
-		doc.addPage();
-		y = margin + 6;
 	}
 
 	let signY = y + 1;
 	if (companyLine) {
 		doc.setFont('helvetica', 'bold');
-		doc.setFontSize(9);
+		doc.setFontSize(Math.max(7, 9 * scale));
 		doc.text(companyLine, right, signY, { align: 'right' });
-		signY += 5;
+		signY += Math.max(3.5, 5 * scale);
 	}
 	const signBottom = drawPdfSignatureBlock(doc, {
 		x: right,
@@ -164,15 +186,36 @@ export async function exportInvoicePdf(invoice: InvoiceDocument, action: PdfActi
 		signature,
 		maxWidth,
 		maxHeight,
-		lines: titleLine ? [{ text: titleLine, fontSize: 9 }] : [],
+		lines: titleLine ? [{ text: titleLine, fontSize: Math.max(7, 9 * scale) }] : [],
 	});
 	if (invoice.billToNote) {
 		doc.setFont('helvetica', 'bold');
-		doc.setFontSize(10);
-		doc.text(invoice.billToNote, margin, Math.min(signBottom, y + 24));
+		doc.setFontSize(Math.max(7.5, 10 * scale));
+		doc.text(invoice.billToNote, margin, Math.min(signBottom, y + Math.max(16, 24 * scale)));
 	}
 
-	return finishPdf(doc, invoiceFileName(invoice, 'pdf'), action);
+	return doc.getNumberOfPages() <= 1;
+}
+
+export async function exportInvoicePdf(invoice: InvoiceDocument, action: PdfAction = 'download') {
+	const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+	const signature = await loadSignatureImage(invoice.settings.signatureImage);
+	const { rows, summary } = tableRows(invoice);
+
+	// Dense invoices (many breakup lines) shrink until the whole bill fits on one A4 page.
+	const rowHint = rows.length + summary.length;
+	let scale = rowHint > 18 ? 0.92 : rowHint > 14 ? 0.96 : 1;
+	let doc: JsPdfDoc | null = null;
+
+	for (let attempt = 0; attempt < 8; attempt += 1) {
+		doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' }) as JsPdfDoc;
+		const fits = await drawInvoicePdfPage(doc, invoice, autoTable, scale, signature);
+		if (fits) break;
+		scale *= 0.9;
+		if (scale < 0.62) break;
+	}
+
+	return finishPdf(doc!, invoiceFileName(invoice, 'pdf'), action);
 }
 
 export async function exportInvoiceExcel(invoice: InvoiceDocument) {

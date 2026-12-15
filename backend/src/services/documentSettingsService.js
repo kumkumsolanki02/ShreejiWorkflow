@@ -194,7 +194,49 @@ const DOCUMENT_FIELDS = {
 			default: 'For-Shreeji Caretaker Company\nSignature of Authorised Person',
 		},
 	},
+	getAllDocuments: {
+		documentOrder: {
+			label: 'Document order',
+			max: 500,
+			required: true,
+			default: [
+				'cover_letter',
+				'attendance',
+				'invoice',
+				'bank_invoice',
+				'wage_register',
+				'bank_statement',
+				'epf_ecr',
+				'esic',
+				'payment_confirmation_receipt',
+				'pf_provisional_challan',
+				'esic_transaction_details',
+				'esic_transaction_details_2',
+				'extra_documents',
+			].join(','),
+		},
+	},
 };
+
+const GET_ALL_DOCUMENT_KEYS = new Set(
+	String(DOCUMENT_FIELDS.getAllDocuments.documentOrder.default).split(',').map((key) => key.trim()).filter(Boolean),
+);
+
+function normalizeGetAllDocumentOrder(raw = '') {
+	const seen = new Set();
+	const ordered = [];
+	for (const part of String(raw || '').split(/[,\n]+/)) {
+		const key = part.trim();
+		if (!key || seen.has(key) || !GET_ALL_DOCUMENT_KEYS.has(key)) continue;
+		seen.add(key);
+		ordered.push(key);
+	}
+	for (const key of GET_ALL_DOCUMENT_KEYS) {
+		if (seen.has(key)) continue;
+		ordered.push(key);
+	}
+	return ordered.join(',');
+}
 
 const ROUTE_TYPES = {
 	'salary-slip': 'salarySlip',
@@ -203,6 +245,7 @@ const ROUTE_TYPES = {
 	'bank-letter': 'bankLetter',
 	invoice: 'invoice',
 	'cover-letter': 'coverLetter',
+	'get-all-documents': 'getAllDocuments',
 };
 
 function resolveType(type) {
@@ -231,6 +274,9 @@ function publicSettings(key, document) {
 	}
 	if (key === 'wageRegister' && typeof values.note === 'string') {
 		values.note = normalizeAreaPlaceholder(values.note);
+	}
+	if (key === 'getAllDocuments' && typeof values.documentOrder === 'string') {
+		values.documentOrder = normalizeGetAllDocumentOrder(values.documentOrder);
 	}
 	const history = RATE_FIELDS[key]
 		? { rateHistory: (document?.rateHistory || []).map(({ values: old, fromMonth, toMonth, changedAt }) => ({
@@ -331,6 +377,10 @@ async function updateDocumentSettings(user, type, input = {}) {
 		}
 		values[field] = rule.email ? value.toLowerCase() : value;
 	});
+
+	if (key === 'getAllDocuments') {
+		values.documentOrder = normalizeGetAllDocumentOrder(values.documentOrder);
+	}
 
 	const imageFields = Object.keys(DOCUMENT_FIELDS[key]).filter((field) => DOCUMENT_FIELDS[key][field].cloudinaryImage);
 	const previous = imageFields.length || RATE_FIELDS[key] ? await DocumentSettings.findOne({ key }).lean() : null;

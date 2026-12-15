@@ -40,6 +40,7 @@ import {
 	PageHeader,
 	PeopleArt,
 	PeopleIcon,
+	ScrollableNav,
 	StatStrip,
 	TableFooter,
 	WalletArt,
@@ -193,6 +194,15 @@ const DOC_CONFIGS: DocConfig[] = [
 		shortTitle: 'ESIC Txn 2',
 		description: 'Second monthly ESIC transaction details PDF — same for every location.',
 		matchHint: 'Global · included in all location Get all documents',
+		icon: <FileIcon boxSize={4} />,
+		isGlobal: true,
+	},
+	{
+		key: 'extra_documents',
+		title: 'Extra documents',
+		shortTitle: 'Extras',
+		description: 'Optional client extras for the month — included in every location Get all documents when uploaded.',
+		matchHint: 'Global · optional · included when uploaded',
 		icon: <FileIcon boxSize={4} />,
 		isGlobal: true,
 	},
@@ -788,7 +798,7 @@ function DocTypeSection({
 							the same monthly PDF is included in the pack.
 						</Text>
 					</Box>
-				) : config.key !== 'bank_statement' ? (
+				) : config.key !== 'bank_statement' && config.key !== 'epf_ecr' && config.key !== 'esic' ? (
 					<Box>
 						<Flex
 							px={{ base: 4, md: 5 }}
@@ -1260,7 +1270,7 @@ function StatutoryDocumentsPage() {
 			<PageHeader
 				eyebrow="Documents"
 				title="Statutory PDFs"
-				description="Bank, ECR, ESIC, payment receipt, PF challan, and ESIC transaction details for one payroll month — feeds location Get all documents."
+				description="Bank, ECR, ESIC, payment receipt, PF challan, ESIC transaction details, and optional extras for one payroll month — feeds location Get all documents."
 			/>
 
 			<FilterBar>
@@ -1290,16 +1300,8 @@ function StatutoryDocumentsPage() {
 			<StatStrip items={stats} />
 
 			<Tabs variant="unstyled" index={tabIndex} onChange={setTabIndex} isLazy>
-				<Box
-					p={1}
-					bg="slate.100"
-					borderRadius="12px"
-					display="inline-flex"
-					maxW="100%"
-					overflowX="auto"
-					sx={{ scrollbarWidth: 'none' }}
-				>
-					<TabList gap={1}>
+				<ScrollableNav>
+					<TabList gap={1} display="inline-flex" w="max-content" minW="100%">
 						{DOC_CONFIGS.map((config) => {
 							const readyCount = (sourcesByType.get(config.key) || []).length;
 							return (
@@ -1323,7 +1325,8 @@ function StatutoryDocumentsPage() {
 							Bank Data
 						</SectionTab>
 					</TabList>
-				</Box>
+				</ScrollableNav>
+
 
 				<TabPanels>
 					{DOC_CONFIGS.map((config) => (
