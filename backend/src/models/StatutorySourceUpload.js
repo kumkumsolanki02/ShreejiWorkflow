@@ -8,6 +8,7 @@ const DOC_TYPES = [
 	'pf_provisional_challan',
 	'esic_transaction_details',
 	'esic_transaction_details_2',
+	'extra_documents',
 ];
 
 const statutorySourceUploadSchema = new mongoose.Schema(

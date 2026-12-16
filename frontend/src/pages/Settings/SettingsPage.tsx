@@ -1,12 +1,13 @@
 import { Badge, Box, HStack, Stack, Tab, TabList, TabPanel, TabPanels, Tabs, Text } from '@chakra-ui/react';
 import { useCallback, useState, type ReactNode } from 'react';
-import { PageHeader } from '../../components/ui';
+import { PageHeader, ScrollableNav } from '../../components/ui';
 import { MASTER_DATA_LABELS } from '../../services/masterDataService';
 import type { MasterDataType } from '../../types';
 import AppointmentLetterSettingsPanel from './components/AppointmentLetterSettingsPanel';
 import AttendanceSymbolsPanel from './components/AttendanceSymbolsPanel';
 import BankLetterSettingsPanel from './components/BankLetterSettingsPanel';
 import CoverLetterSettingsPanel from './components/CoverLetterSettingsPanel';
+import GetAllDocumentsSettingsPanel from './components/GetAllDocumentsSettingsPanel';
 import InvoiceSettingsPanel from './components/InvoiceSettingsPanel';
 import MasterDataPanel from './components/MasterDataPanel';
 import SalarySlipSettingsPanel from './components/SalarySlipSettingsPanel';
@@ -51,18 +52,20 @@ function SettingsPage() {
 			<PageHeader title="Settings" description="Salary slip and appointment letter are set up separately. Master data feeds employee and location forms." />
 
 			<Tabs variant="unstyled" isLazy>
-				<Box p={1.5} bg="slate.100" borderRadius="full" display="inline-flex" maxW="100%" overflowX="auto" sx={{ scrollbarWidth: 'none' }}>
-					<TabList gap={1}>
+				<ScrollableNav>
+					<TabList gap={1} display="inline-flex" w="max-content" minW="100%">
 						<SectionTab icon="₹">Salary slip</SectionTab>
 						<SectionTab icon="✉">Appointment letter</SectionTab>
 						<SectionTab icon="▦">Wage register</SectionTab>
 						<SectionTab icon="🏦">Bank letter</SectionTab>
 						<SectionTab icon="🧾">Invoice</SectionTab>
 						<SectionTab icon="📄">Cover letter</SectionTab>
+						<SectionTab icon="#">Get all docs</SectionTab>
 						<SectionTab icon="✓">Attendance symbols</SectionTab>
 						<SectionTab icon="≡">Master data</SectionTab>
 					</TabList>
-				</Box>
+				</ScrollableNav>
+
 
 				<TabPanels>
 					<TabPanel px={0} pt={5}>
@@ -82,6 +85,9 @@ function SettingsPage() {
 					</TabPanel>
 					<TabPanel px={0} pt={5}>
 						<CoverLetterSettingsPanel />
+					</TabPanel>
+					<TabPanel px={0} pt={5}>
+						<GetAllDocumentsSettingsPanel />
 					</TabPanel>
 					<TabPanel px={0} pt={5}>
 						<AttendanceSymbolsPanel />

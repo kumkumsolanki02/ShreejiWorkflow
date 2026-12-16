@@ -339,7 +339,7 @@ test('10. Missing full account number never auto-confirms on name alone', () => 
 // ---------------------------------------------------------------------------
 // 11. Conflicting account number and employee name
 // ---------------------------------------------------------------------------
-test('11. Name match NEVER overrides a conflicting full bank account number', () => {
+test('11. Unique name confirms even when statement account differs from master (outdated bank details)', () => {
   const emp = makeEmployee({
     _id: 'emp-1',
     name: 'Rahul Kumar',
@@ -349,7 +349,8 @@ test('11. Name match NEVER overrides a conflicting full bank account number', ()
   });
   const index = buildBankEmployeeIndex([emp]);
 
-  // Statement has Rahul Kumar's name, but a DIFFERENT full account number
+  // Statement has Rahul Kumar's name, but a DIFFERENT full account number (common after NEFT changes).
+  // Unique name is confirmed so Get All Documents / cloned bank statement can include the page.
   const res = matchBankTransaction({
     beneficiary: 'Rahul Kumar',
     accountNumber: '999988887777',
@@ -357,11 +358,11 @@ test('11. Name match NEVER overrides a conflicting full bank account number', ()
     location: 'Malikhera',
   }, index);
 
-  assert.equal(res.status, MATCH_STATUS.REVIEW_REQUIRED);
-  assert.equal(res.matchedEmployeeId, null);
-  assert.equal(res.reviewStatus, REVIEW_STATUS.PENDING_REVIEW);
+  assert.equal(res.status, MATCH_STATUS.EXACT_MATCH);
+  assert.equal(res.matchedEmployeeId, 'emp-1');
+  assert.equal(res.reviewStatus, REVIEW_STATUS.CONFIRMED);
 
-  // Also test IFSC conflict on same account number when beneficiary name does NOT confirm the owner
+  // IFSC conflict on same account number when beneficiary name does NOT confirm the owner
   const resIfscConflict = matchBankTransaction({
     beneficiary: 'Unknown Vendor',
     accountNumber: '123456789012',

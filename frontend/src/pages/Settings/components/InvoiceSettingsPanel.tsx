@@ -102,10 +102,11 @@ function InvoiceSettingsPanel() {
 					<FormInput label="EPF / EDLI (%)" type="number" min={0} max={100} step="0.01" value={values.epfRate} onChange={(event) => setField('epfRate', event.target.value)} />
 					<FormInput label="EPF wage ceiling per month" type="number" min={0} step="1" value={values.epfWageCeiling} helperText="e.g. 15000. 0 = no ceiling." onChange={(event) => setField('epfWageCeiling', event.target.value)} />
 					<FormInput label="ESIC (%)" type="number" min={0} max={100} step="0.01" value={values.esicRate} onChange={(event) => setField('esicRate', event.target.value)} />
+					<FormInput label="ESIC wage ceiling per month" type="number" min={0} step="1" value={values.esicWageCeiling} helperText="e.g. 21000. 0 = no ceiling." onChange={(event) => setField('esicWageCeiling', event.target.value)} />
 					<FormInput label="Bonus (%)" type="number" min={0} max={100} step="0.01" value={values.bonusRate} onChange={(event) => setField('bonusRate', event.target.value)} />
 					<FormInput label="Bonus wage ceiling per month" type="number" min={0} step="1" value={values.bonusWageCeiling} helperText="e.g. 21000. 0 = no ceiling." onChange={(event) => setField('bonusWageCeiling', event.target.value)} />
-					<FormInput label="Contractor profit (%)" type="number" min={0} max={100} step="0.01" value={values.contractorProfitRate} helperText="On wages + EPF + ESIC + bonus. Default 6.5%." onChange={(event) => setField('contractorProfitRate', event.target.value)} />
-					<FormInput label="Service charge (%)" type="number" min={0} max={100} step="0.01" value={values.serviceChargeRate} helperText="On wages + EPF + ESIC + bonus + contractor profit. Default 3.26%." onChange={(event) => setField('serviceChargeRate', event.target.value)} />
+					<FormInput label="Contractor profit (%)" type="number" min={0} max={100} step="0.001" value={values.contractorProfitRate} helperText="On wages + EPF + ESIC + bonus. Default 6.5%. Up to 3 decimal places." onChange={(event) => setField('contractorProfitRate', event.target.value)} />
+					<FormInput label="Service charge (%)" type="number" min={0} max={100} step="0.001" value={values.serviceChargeRate} helperText="On wages + EPF + ESIC + bonus + contractor profit. Use 0 to turn off (no service line on the invoice). Default 3.26%." onChange={(event) => setField('serviceChargeRate', event.target.value)} />
 					<FormInput label="Relieving charge (% of rate)" type="number" min={0} max={100} step="0.0001" value={values.relievingRate} helperText="16.6667 = one sixth" onChange={(event) => setField('relievingRate', event.target.value)} />
 					<FormInput label="Paid days in a month" type="number" min={1} max={31} value={values.monthDays} onChange={(event) => setField('monthDays', event.target.value)} />
 				</SimpleGrid>
@@ -127,7 +128,7 @@ function InvoiceSettingsPanel() {
 				/>
 				<RateHistoryList
 					history={settings.rateHistory}
-					describe={(old) => `EPF ${old.epfRate}%${Number(old.epfWageCeiling) ? ` (ceiling ${old.epfWageCeiling})` : ''} · ESIC ${old.esicRate}% · Bonus ${old.bonusRate}%${Number(old.bonusWageCeiling) ? ` (ceiling ${old.bonusWageCeiling})` : ''} · Contractor profit ${old.contractorProfitRate || old.overheadRate || '0'}% · Service ${old.serviceChargeRate}% · Relieving ${old.relievingRate}% · ${old.monthDays} days`}
+					describe={(old) => `EPF ${old.epfRate}%${Number(old.epfWageCeiling) ? ` (ceiling ${old.epfWageCeiling})` : ''} · ESIC ${old.esicRate}%${Number(old.esicWageCeiling) ? ` (ceiling ${old.esicWageCeiling})` : ''} · Bonus ${old.bonusRate}%${Number(old.bonusWageCeiling) ? ` (ceiling ${old.bonusWageCeiling})` : ''} · Contractor profit ${old.contractorProfitRate || old.overheadRate || '0'}% · Service ${old.serviceChargeRate}% · Relieving ${old.relievingRate}% · ${old.monthDays} days`}
 				/>
 			</FormSection>
 			<FormSection title="Signature">

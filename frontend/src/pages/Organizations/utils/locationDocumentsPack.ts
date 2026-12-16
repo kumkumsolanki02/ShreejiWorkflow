@@ -19,7 +19,7 @@ import {
 	fetchStatutoryDocumentBlob,
 	type StatutoryDocType,
 } from '../../../services/statutoryDocumentService';
-import { downloadBlob, printBlob, type PdfAction } from '../../../utils/pdfOutput';
+import { appendPdfPagesFittedToA4, downloadBlob, printBlob, type PdfAction } from '../../../utils/pdfOutput';
 import { exportCoverLetterPdf } from './coverLetterExport';
 
 export type PackDocumentKey =
@@ -34,7 +34,48 @@ export type PackDocumentKey =
 	| 'payment_confirmation_receipt'
 	| 'pf_provisional_challan'
 	| 'esic_transaction_details'
-	| 'esic_transaction_details_2';
+	| 'esic_transaction_details_2'
+	| 'extra_documents';
+
+/** Default PDF pack order — Settings → Get all documents can reorder this. */
+export const DEFAULT_PACK_DOCUMENT_ORDER: PackDocumentKey[] = [
+	'cover_letter',
+	'attendance',
+	'invoice',
+	'bank_invoice',
+	'wage_register',
+	'bank_statement',
+	'epf_ecr',
+	'esic',
+	'payment_confirmation_receipt',
+	'pf_provisional_challan',
+	'esic_transaction_details',
+	'esic_transaction_details_2',
+	'extra_documents',
+];
+
+const PACK_DOCUMENT_KEY_SET = new Set<string>(DEFAULT_PACK_DOCUMENT_ORDER);
+
+/** Parse saved comma-separated order; append any missing keys; drop unknowns. */
+export function parsePackDocumentOrder(raw?: string | null): PackDocumentKey[] {
+	const seen = new Set<string>();
+	const ordered: PackDocumentKey[] = [];
+	for (const part of String(raw || '').split(/[,\n]+/)) {
+		const key = part.trim();
+		if (!key || seen.has(key) || !PACK_DOCUMENT_KEY_SET.has(key)) continue;
+		seen.add(key);
+		ordered.push(key as PackDocumentKey);
+	}
+	for (const key of DEFAULT_PACK_DOCUMENT_ORDER) {
+		if (seen.has(key)) continue;
+		ordered.push(key);
+	}
+	return ordered;
+}
+
+export function serializePackDocumentOrder(keys: PackDocumentKey[]) {
+	return parsePackDocumentOrder(keys.join(',')).join(',');
+}
 
 export type PackStepStatus = 'pending' | 'processing' | 'done' | 'skipped';
 
@@ -49,7 +90,8 @@ export type LocationDocumentsPackInput = {
 	locationId: string;
 	locationName?: string;
 	locationOpNumber?: string;
-	locationAddress?: string;
+	/** Location work name for cover letter subject / undertaking package (not postal address). */
+	locationWorkName?: string;
 	months: string[];
 	documents: PackDocumentKey[];
 	action?: Extract<PdfAction, 'download' | 'print'>;
@@ -201,7 +243,7 @@ async function coverLetterBlob(
 	organizationId: string,
 	locationId: string,
 	month: string,
-	context: { locationOpNumber?: string; locationAddress?: string },
+	context: { locationOpNumber?: string; locationWorkName?: string },
 ) {
 	const [preview, organization] = await Promise.all([
 		getInvoicePreview(organizationId, locationId, month),
@@ -220,14 +262,20 @@ async function coverLetterBlob(
 	}
 	const partyAddress = organizationPartyAddress(organization);
 	if (!partyAddress) throw new EmptyDocumentError('Add the organization address to print the cover letter.');
-	const locationAddress = (context.locationAddress || '').trim();
-	if (!locationAddress) throw new EmptyDocumentError('Add the location address to print the cover letter.');
+	// Subject / intro / undertaking package use location work name (not the postal address).
+	const workTitle = (
+		setup.workTitle
+		|| context.locationWorkName
+		|| setup.defaultWorkTitle
+		|| ''
+	).trim();
+	if (!workTitle) throw new EmptyDocumentError('Add the location work name to print the cover letter.');
 	const letter = await loadDocumentSettings('cover-letter');
 	return blobOrThrow(
 		await exportCoverLetterPdf({
 			letter,
 			partyAddress,
-			workTitle: locationAddress,
+			workTitle,
 			loaNumber: setup.loaNumber || setup.defaultLoaNumber,
 			loaDate: setup.loaDate,
 			sapPo: setup.sapPo || setup.defaultSapPo,
@@ -244,7 +292,7 @@ type PackBuilder = (
 	organizationId: string,
 	locationId: string,
 	month: string,
-	context: { locationOpNumber?: string; locationAddress?: string },
+	context: { locationOpNumber?: string; locationWorkName?: string },
 ) => Promise<Blob>;
 
 const builders: Record<PackDocumentKey, PackBuilder> = {
@@ -276,6 +324,9 @@ const builders: Record<PackDocumentKey, PackBuilder> = {
 	esic_transaction_details_2: (organizationId, locationId, month) => (
 		statutoryBlob(organizationId, locationId, month, 'esic_transaction_details_2', 'ESIC transaction details 2')
 	),
+	extra_documents: (organizationId, locationId, month) => (
+		statutoryBlob(organizationId, locationId, month, 'extra_documents', 'extra documents')
+	),
 };
 
 const LABELS: Record<PackDocumentKey, string> = {
@@ -291,6 +342,7 @@ const LABELS: Record<PackDocumentKey, string> = {
 	pf_provisional_challan: 'PF Provisional Challan',
 	esic_transaction_details: 'ESIC Transaction Details',
 	esic_transaction_details_2: 'ESIC Transaction Details 2',
+	extra_documents: 'Extra documents',
 };
 
 /** Builds selected location PDFs and merges them into one PDF for download or direct print. */
@@ -300,7 +352,7 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 		locationId,
 		locationName,
 		locationOpNumber,
-		locationAddress,
+		locationWorkName,
 		months,
 		documents,
 		action = 'download',
@@ -310,7 +362,7 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 	const merged = await PDFDocument.create();
 	const skipped: string[] = [];
 	let downloaded = 0;
-	const context = { locationOpNumber, locationAddress };
+	const context = { locationOpNumber, locationWorkName: locationWorkName || locationName };
 
 	for (const month of months) {
 		for (const key of documents) {
@@ -332,8 +384,9 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 					const reason = parseError instanceof Error ? parseError.message : 'unreadable PDF';
 					throw new EmptyDocumentError(`Could not merge ${LABELS[key]} (${reason}).`);
 				}
-				const pages = await merged.copyPages(source, source.getPageIndices());
-				pages.forEach((page) => merged.addPage(page));
+				// Challan / ECR / Letter-size uploads are often bigger than A4 — scale each
+				// page onto A4 so print/download is not cropped at the edges.
+				await appendPdfPagesFittedToA4(merged, source);
 				downloaded += 1;
 				onStep?.({ key, month, status: 'done' });
 			} catch (error) {

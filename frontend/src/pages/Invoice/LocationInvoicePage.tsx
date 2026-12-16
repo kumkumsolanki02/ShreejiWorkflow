@@ -88,9 +88,15 @@ function round(value: number, decimals = 2) {
 	return Math.round((value + Number.EPSILON) * factor) / factor;
 }
 
-/** A saved invoice stays exactly as billed; only the rate labels are borrowed from the month's calculation. */
+/**
+ * A saved invoice stays as billed when the line layout still matches.
+ * If setup changed (e.g. Service charge Off dropped those rows), use the fresh calculation
+ * so disabled charges like "Service Charge @ 0.001%" do not linger in the table.
+ */
 function withSavedRates(saved: InvoiceItem[], current: InvoiceItem[]): InvoiceItem[] {
-	if (saved.length !== current.length) return saved;
+	if (saved.length !== current.length) return current;
+	const sameLayout = saved.every((item, index) => (item.component || '') === (current[index].component || ''));
+	if (!sameLayout) return current;
 	return saved.map((item, index) => ({ ...item, rateSource: current[index].rateSource, rateDetail: current[index].rateDetail }));
 }
 

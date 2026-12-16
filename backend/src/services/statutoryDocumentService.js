@@ -1,6 +1,7 @@
 const https = require('https');
 const http = require('http');
-const { PDFDocument, BlendMode, rgb } = require('pdf-lib');
+const mongoose = require('mongoose');
+const { PDFDocument, BlendMode, degrees, rgb } = require('pdf-lib');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const Employee = require('../models/Employee');
 const Location = require('../models/Location');
@@ -33,9 +34,16 @@ const GLOBAL_DOC_TYPES = [
 	'pf_provisional_challan',
 	'esic_transaction_details',
 	'esic_transaction_details_2',
+	'extra_documents',
 ];
+/**
+ * These types may have many source PDFs in one month.
+ * Always rematch every stored source for THAT month together and rebuild —
+ * never append only the newest file, and never mix another month's uploads.
+ */
+const REMATCH_ALL_SOURCE_TYPES = new Set(['esic', 'epf_ecr']);
 const RETENTION_MONTHS = LocationStatutoryDocument.RETENTION_MONTHS;
-const DOC_TYPE_LABEL = 'bank_statement, epf_ecr, esic, payment_confirmation_receipt, pf_provisional_challan, esic_transaction_details, or esic_transaction_details_2';
+const DOC_TYPE_LABEL = 'bank_statement, epf_ecr, esic, payment_confirmation_receipt, pf_provisional_challan, esic_transaction_details, esic_transaction_details_2, or extra_documents';
 const HIGHLIGHT_YELLOW = rgb(1, 0.92, 0.2);
 const MIN_PAGE_TEXT_CHARS = 20;
 /** Standard A4 landscape (PDF points) — bank statements print correctly at this size. */
@@ -338,62 +346,58 @@ function employeeEsicMatches(employee, pdfIp, { minScore = 70 } = {}) {
 }
 
 /**
- * ESIC row cascade:
- * 1) name (first+last / full)
- * 2) if duplicate names → employee profile ESIC number vs PDF IP
+ * ESIC row cascade (IP required — never name-only across multiple employer PDFs):
+ * 1) exact / last-10 profile ESIC vs PDF IP
+ * 2) strong fuzzy IP (≥90)
+ * 3) weaker IP (≥70) only when PDF name also matches that employee
  */
 function resolveEsicRowEmployee(row, indexes) {
   const pool = indexes.employees || [];
   const pdfName = row?.pdfName || '';
   const pdfIp = digitsOnly(row?.ip);
+  if (!pdfIp || pdfIp.length < 10) return null;
 
-  let candidates = pdfName
-    ? pool.filter((employee) => (
+  const nameMatches = (employee) => (
+    Boolean(pdfName) && (
       neftBeneficiaryMatchesEmployee(pdfName, employee)
       || namesLooselyMatch(pdfName, employee.name)
-    ))
-    : [];
+    )
+  );
 
-  if (candidates.length === 1) {
-    return { employee: candidates[0], keyType: 'esic_name' };
+  const direct = indexes.esic.get(pdfIp) || indexes.esic.get(pdfIp.slice(-10));
+  if (direct) {
+    return { employee: direct, keyType: 'esic_ip' };
   }
 
-  if (candidates.length > 1 && pdfIp) {
-    const scored = candidates
-      .map((employee) => ({
-        employee,
-        score: esicNumberMatchScore(employee.esicNumber, pdfIp),
-      }))
-      .filter((entry) => entry.score >= 70)
-      .sort((a, b) => b.score - a.score);
+  const scored = pool
+    .map((employee) => ({
+      employee,
+      score: esicNumberMatchScore(employee.esicNumber, pdfIp),
+    }))
+    .filter((entry) => entry.score >= 70)
+    .sort((a, b) => b.score - a.score);
 
-    if (scored.length === 1) {
-      return { employee: scored[0].employee, keyType: 'esic_ip' };
+  const strong = scored.filter((entry) => entry.score >= 90);
+  if (strong.length === 1) {
+    return { employee: strong[0].employee, keyType: 'esic_ip' };
+  }
+  if (strong.length > 1) {
+    const named = strong.filter((entry) => nameMatches(entry.employee));
+    if (named.length === 1) {
+      return { employee: named[0].employee, keyType: 'esic_ip_name' };
     }
-    if (scored.length > 1) {
-      const best = scored[0].score;
-      const top = scored.filter((entry) => entry.score >= best - 5);
-      if (top.length === 1) {
-        return { employee: top[0].employee, keyType: 'esic_ip' };
-      }
+    const best = strong[0].score;
+    const top = strong.filter((entry) => entry.score >= best - 5);
+    if (top.length === 1) {
+      return { employee: top[0].employee, keyType: 'esic_ip' };
     }
     return null;
   }
 
-  // No name hit — resolve from profile ESIC number / IP index.
-  if (!candidates.length && pdfIp) {
-    const direct = indexes.esic.get(pdfIp) || indexes.esic.get(pdfIp.slice(-10));
-    if (direct) return { employee: direct, keyType: 'esic_ip' };
-
-    const scored = pool
-      .map((employee) => ({
-        employee,
-        score: esicNumberMatchScore(employee.esicNumber, pdfIp),
-      }))
-      .filter((entry) => entry.score >= 90)
-      .sort((a, b) => b.score - a.score);
-    if (scored.length === 1) {
-      return { employee: scored[0].employee, keyType: 'esic_ip' };
+  if (scored.length && pdfName) {
+    const named = scored.filter((entry) => nameMatches(entry.employee));
+    if (named.length === 1) {
+      return { employee: named[0].employee, keyType: 'esic_ip_name' };
     }
   }
 
@@ -607,56 +611,50 @@ function parseEcrMemberRows(pageInput) {
 }
 
 /**
- * ECR row cascade:
- * 1) name (first+last / full)
- * 2) if duplicate names → employee profile UAN vs PDF UAN
+ * ECR match is UAN-only (employee master UAN ↔ PDF UAN).
+ * Never name-match — common names caused random yellow on wrong rows.
  */
 function resolveEcrRowEmployee(row, indexes) {
-  const pool = indexes.employees || [];
-  const pdfName = row?.pdfName || '';
   const pdfUan = digitsOnly(row?.uan);
+  if (!pdfUan || pdfUan.length !== 12 || !/^1\d{11}$/.test(pdfUan)) return null;
 
-  let candidates = pdfName
-    ? pool.filter((employee) => (
-      neftBeneficiaryMatchesEmployee(pdfName, employee)
-      || namesLooselyMatch(pdfName, employee.name)
-      || textHasEmployeeName(pdfName, employee)
-    ))
-    : [];
+  const direct = indexes.uan?.get(pdfUan);
+  if (direct) return { employee: direct, keyType: 'ecr_uan' };
 
-  if (candidates.length === 1) {
-    return { employee: candidates[0], keyType: 'ecr_name' };
-  }
-
-  if (candidates.length > 1 && pdfUan) {
-    const byUan = candidates.filter((employee) => digitsOnly(employee.uan) === pdfUan);
-    if (byUan.length === 1) {
-      return { employee: byUan[0], keyType: 'ecr_uan' };
-    }
-    return null;
-  }
-
-  // No name hit — resolve from profile UAN.
-  if (!candidates.length && pdfUan) {
-    const direct = indexes.uan.get(pdfUan);
-    if (direct) return { employee: direct, keyType: 'ecr_uan' };
-  }
-
+  // Rare: UAN stored with spaces/extra digits in master — exact digit compare on pool.
+  const pool = indexes.employees || [];
+  const hits = pool.filter((employee) => digitsOnly(employee.uan) === pdfUan);
+  if (hits.length === 1) return { employee: hits[0], keyType: 'ecr_uan' };
   return null;
 }
 
 /**
  * Match employees on a page:
- * ECR → name first, then profile UAN if duplicates,
- * ESIC → name first, then profile ESIC number if duplicates,
+ * ECR → employee UAN only,
+ * ESIC → IP / ESIC number (not name-only),
  * Bank → name → account → monthly wage cascade on NEFT lines.
  */
 function findMatchesInPage(docType, pageInput, indexes, {
   debug = process.env.STATUTORY_MATCH_DEBUG === '1',
 } = {}) {
   const matched = new Map();
+  /** employeeId → PDF keys (UAN / ESIC IP) resolved on this page — drives yellow highlights. */
+  const matchKeysByEmployee = new Map();
+  const rememberMatchKey = (employeeId, key) => {
+    const digits = digitsOnly(key);
+    if (!digits) return;
+    if (!matchKeysByEmployee.has(employeeId)) matchKeysByEmployee.set(employeeId, new Set());
+    matchKeysByEmployee.get(employeeId).add(digits);
+  };
+  const attachMatchKeys = () => {
+    matched.matchKeysByEmployee = matchKeysByEmployee;
+    matched.matchKeys = [...new Set([...matchKeysByEmployee.values()].flatMap((set) => [...set]))];
+  };
   const compact = compactPdfText(pageTextOf(pageInput));
-  if (compact.length < MIN_PAGE_TEXT_CHARS) return matched;
+  if (compact.length < MIN_PAGE_TEXT_CHARS) {
+    attachMatchKeys();
+    return matched;
+  }
 
   if (docType === 'epf_ecr') {
     const rows = parseEcrMemberRows(pageInput);
@@ -681,14 +679,16 @@ function findMatchesInPage(docType, pageInput, indexes, {
       }
 
       const { employee, keyType } = resolved;
-      matched.set(String(employee._id), employee);
+      const employeeId = String(employee._id);
+      matched.set(employeeId, employee);
+      rememberMatchKey(employeeId, row.uan);
       if (debug) {
         logStatutoryMatch({
           docType,
           pdfExtractedName: row.pdfName || null,
           matchedKey: row.uan,
           keyType,
-          employeeId: String(employee._id),
+          employeeId,
           employeeName: employee.name,
           locationId: employee.locationId ? String(employee.locationId) : null,
           organizationId: employee.organizationId ? String(employee.organizationId) : null,
@@ -701,6 +701,7 @@ function findMatchesInPage(docType, pageInput, indexes, {
         });
       }
     }
+    attachMatchKeys();
     return matched;
   }
 
@@ -747,14 +748,16 @@ function findMatchesInPage(docType, pageInput, indexes, {
       }
 
       const { employee, keyType } = resolved;
-      matched.set(String(employee._id), employee);
+      const employeeId = String(employee._id);
+      matched.set(employeeId, employee);
+      rememberMatchKey(employeeId, row.ip);
       if (debug) {
         logStatutoryMatch({
           docType,
           pdfExtractedName: row.pdfName,
           matchedKey: row.ip,
           keyType,
-          employeeId: String(employee._id),
+          employeeId,
           employeeName: employee.name,
           locationId: employee.locationId ? String(employee.locationId) : null,
           organizationId: employee.organizationId ? String(employee.organizationId) : null,
@@ -766,6 +769,7 @@ function findMatchesInPage(docType, pageInput, indexes, {
         });
       }
     }
+    attachMatchKeys();
     return matched;
   }
 
@@ -799,6 +803,7 @@ function findMatchesInPage(docType, pageInput, indexes, {
         });
       }
     }
+    attachMatchKeys();
     return matched;
   }
 
@@ -832,6 +837,7 @@ function findMatchesInPage(docType, pageInput, indexes, {
     }
     neftMatch = neftRegex.exec(compact);
   }
+  attachMatchKeys();
   return matched;
 }
 
@@ -879,7 +885,7 @@ async function loadMonthlyWageIndex(month, uploadedBy) {
   return wages;
 }
 
-function matchTermsForEmployees(employees) {
+function matchTermsForEmployees(employees, extraKeys = []) {
   const terms = new Set();
   for (const employee of employees) {
     for (const term of employeeNameTerms(employee)) terms.add(term);
@@ -894,6 +900,13 @@ function matchTermsForEmployees(employees) {
     if (account.length >= 9) {
       terms.add(account);
       terms.add(normalizeAccount(account));
+    }
+  }
+  for (const key of extraKeys || []) {
+    const digits = digitsOnly(key);
+    if (digits.length >= 9) {
+      terms.add(digits);
+      if (digits.length > 10) terms.add(digits.slice(-10));
     }
   }
   return [...terms].filter(Boolean);
@@ -927,16 +940,25 @@ function pageRotationOf(sourceDoc, pageIndex) {
   }
 }
 
-/**
- * ECR PDFs are often Rotate=90: each employee is a vertical strip (same X) in PDF space,
- * which appears as a horizontal table row on screen. Highlight by UAN column, not by Y.
- */
-function highlightRectsForRotatedEcr(items, employees) {
-  const uanTargets = new Map();
+function ecrUanTargets(employees, extraKeys = []) {
+  const targets = new Set();
   for (const employee of employees || []) {
     const uan = digitsOnly(employee.uan);
-    if (uan.length >= 12) uanTargets.set(uan, employee);
+    if (uan.length === 12 && /^1\d{11}$/.test(uan)) targets.add(uan);
   }
+  for (const key of extraKeys || []) {
+    const uan = digitsOnly(key);
+    if (uan.length === 12 && /^1\d{11}$/.test(uan)) targets.add(uan);
+  }
+  return targets;
+}
+
+/**
+ * ECR PDFs are often Rotate=90: each employee is a vertical strip (same X) in PDF space,
+ * which appears as a horizontal table row on screen. Highlight by matched UAN column only.
+ */
+function highlightRectsForRotatedEcr(items, employees, extraKeys = []) {
+  const uanTargets = ecrUanTargets(employees, extraKeys);
   if (!uanTargets.size || !items?.length) return [];
 
   const uanItems = items
@@ -980,6 +1002,48 @@ function highlightRectsForRotatedEcr(items, employees) {
     });
   }
 
+  return rects;
+}
+
+/**
+ * ECR yellow highlight: UAN only (never name / account).
+ * Supports rotated column layout and normal horizontal member rows.
+ */
+function highlightRectsForEcr(items, employees, pageWidth = 595, options = {}) {
+  const extraKeys = Array.isArray(options.matchKeys) ? options.matchKeys : [];
+  const uanTargets = ecrUanTargets(employees, extraKeys);
+  if (!uanTargets.size || !items?.length) return [];
+
+  const rotation = ((Number(options.rotation) || 0) % 360 + 360) % 360;
+  const allUanItems = items
+    .map((item) => ({ item, uan: digitsOnly(item.str) }))
+    .filter(({ uan }) => uan.length === 12 && /^1\d{11}$/.test(uan));
+  const ys = allUanItems.map(({ item }) => Number(item.y) || 0);
+  const ySpread = ys.length ? Math.max(...ys) - Math.min(...ys) : 0;
+  // Rotated ECR: many UANs sit on one horizontal band (same Y in PDF space).
+  const useColumns = rotation === 90 || rotation === 270
+    || (allUanItems.length >= 3 && ySpread < 50);
+
+  if (useColumns) {
+    return highlightRectsForRotatedEcr(items, employees, extraKeys);
+  }
+
+  const rowMap = new Map();
+  for (const item of items) {
+    const key = Math.round(Number(item.y) || 0);
+    if (!rowMap.has(key)) rowMap.set(key, []);
+    rowMap.get(key).push(item);
+  }
+
+  const rects = [];
+  for (const rowItems of rowMap.values()) {
+    const rowDigits = digitsOnly(rowItems.map((item) => item.str).join(''));
+    const hit = [...uanTargets].some((uan) => rowDigits.includes(uan));
+    if (!hit) continue;
+    const uanHits = rowDigits.match(/1\d{11}/g) || [];
+    if (uanHits.length > 2) continue;
+    rects.push(rowRectFromItems(rowItems, pageWidth));
+  }
   return rects;
 }
 
@@ -1061,8 +1125,8 @@ function highlightRectsForBankRows(items, employees, pageWidth = 595, options = 
 }
 
 /** Normal (unrotated) pages — yellow bars on horizontal rows for this location's employees only. */
-function highlightRectsForHorizontalRows(items, employees, pageWidth = 595) {
-  const terms = matchTermsForEmployees(employees);
+function highlightRectsForHorizontalRows(items, employees, pageWidth = 595, extraKeys = []) {
+  const terms = matchTermsForEmployees(employees, extraKeys);
   if (!terms.length || !items?.length) return [];
 
   const rowMap = new Map();
@@ -1097,13 +1161,21 @@ function highlightRectsForHorizontalRows(items, employees, pageWidth = 595) {
 function highlightRectsForEmployees(items, employees, pageWidth = 595, options = {}) {
   if (!employees?.length || !items?.length) return [];
   const rotation = ((Number(options.rotation) || 0) % 360 + 360) % 360;
+  const extraKeys = Array.isArray(options.matchKeys) ? options.matchKeys : [];
   if (options.docType === 'bank_statement') {
     return highlightRectsForBankRows(items, employees, pageWidth, options);
   }
-  if (rotation === 90 || rotation === 270) {
-    return highlightRectsForRotatedEcr(items, employees);
+  if (options.docType === 'epf_ecr') {
+    return highlightRectsForEcr(items, employees, pageWidth, {
+      ...options,
+      matchKeys: extraKeys,
+      rotation,
+    });
   }
-  return highlightRectsForHorizontalRows(items, employees, pageWidth);
+  if (rotation === 90 || rotation === 270) {
+    return highlightRectsForRotatedEcr(items, employees, extraKeys);
+  }
+  return highlightRectsForHorizontalRows(items, employees, pageWidth, extraKeys);
 }
 
 async function imageLooksBlank(imageBuffer) {
@@ -1197,13 +1269,20 @@ async function addOriginalPageWithHighlights(output, {
   docType = '',
   precomputedHighlights = null,
   bankIndex = null,
+  matchKeys = [],
 }) {
   if (!forceInclude && !employees?.length) return false;
   if (pageTextOf(pageData).length < MIN_PAGE_TEXT_CHARS && !forceInclude) return false;
 
   const pageSize = pageSizeOf(sourceDoc, pageIndex);
   const rotation = pageRotationOf(sourceDoc, pageIndex);
-  const highlightOpts = { rotation, pageHeight: pageSize.height || 842, docType, bankIndex };
+  const highlightOpts = {
+    rotation,
+    pageHeight: pageSize.height || 842,
+    docType,
+    bankIndex,
+    matchKeys,
+  };
   const hasPrecomputed = Array.isArray(precomputedHighlights);
   let highlights = hasPrecomputed
     ? precomputedHighlights
@@ -1213,17 +1292,10 @@ async function addOriginalPageWithHighlights(output, {
       pageSize.width || 595,
       highlightOpts,
     );
-  // Page must still mention this location's employees (UAN / name / account),
-  // unless this is the forced bank header page or precomputed EXACT_MATCH highlights exist.
+  // No yellow row = no confirmed match on this page. Skip empty / unmatched extras
+  // from other ESIC PDFs. Bank header pages use forceInclude.
   if (!highlights.length && !forceInclude) {
-    if (docType === 'bank_statement') return false;
-    const compact = compactPdfText(pageTextOf(pageData));
-    const stillMatched = (employees || []).some((employee) => (
-      textHasEmployeeName(compact, employee)
-      || (digitsOnly(employee.uan) && compact.includes(digitsOnly(employee.uan)))
-      || (digitsOnly(employee.bankAccountNumber) && compact.includes(digitsOnly(employee.bankAccountNumber)))
-    ));
-    if (!stillMatched) return false;
+    return false;
   }
 
   let canCopy = copyUsableCache.get(sourceKey);
@@ -1253,6 +1325,7 @@ async function addOriginalPageWithHighlights(output, {
           pageHeight: page.getSize().height,
           docType,
           bankIndex,
+          matchKeys,
         },
       );
     }
@@ -1327,6 +1400,7 @@ async function buildLocationPdf(sourceDocs, sourcePages, sourceBuffers, pageRefs
       docType,
       precomputedHighlights: Array.isArray(ref.highlightRects) ? ref.highlightRects : null,
       bankIndex,
+      matchKeys: Array.isArray(ref.matchKeys) ? ref.matchKeys : [],
     });
     if (!ok) continue;
     kept += 1;
@@ -1420,6 +1494,51 @@ function mapSourceRow(row) {
     expiresAt: row.expiresAt,
     updatedAt: row.updatedAt,
   };
+}
+
+/** Load every stored source PDF for a month+type (2–N uploads) for a full rematch. */
+async function loadMonthSourceFiles(month, docType) {
+  const sources = await StatutorySourceUpload.find({
+    month,
+    docType,
+    ...notExpiredFilter(),
+  })
+    .select('+file fileName mimeType cloudinaryPublicId cloudinaryUrl cloudinaryResourceType')
+    .sort({ createdAt: 1 });
+
+  const files = [];
+  for (const source of sources) {
+    try {
+      const buffer = await resolveDocumentBuffer(source);
+      if (!buffer?.length) continue;
+      files.push({
+        buffer,
+        originalname: source.fileName || `${docType}.pdf`,
+        mimetype: source.mimeType || 'application/pdf',
+      });
+    } catch (error) {
+      console.warn(
+        `Could not load source ${source.fileName || source._id} for rematch:`,
+        error.message || error,
+      );
+    }
+  }
+  return files;
+}
+
+async function countPdfPagesSafe(buffer, password = '') {
+  if (!buffer?.length) return 0;
+  try {
+    const pages = await extractPageTexts(buffer, password);
+    return pages.length;
+  } catch (_) {
+    try {
+      const doc = await loadSourcePdf(buffer, password);
+      return doc.getPageCount();
+    } catch {
+      return 0;
+    }
+  }
 }
 
 /** Append new source files for the month — previous uploads are kept. */
@@ -1613,6 +1732,73 @@ async function addImageBufferAsPdfPage(output, buffer, mimeHint = '') {
   return true;
 }
 
+const A4_PORTRAIT = { width: 595.28, height: 841.89 };
+
+/**
+ * Draw one PDF page onto A4 (portrait or landscape), scaled down so Letter /
+ * custom challan sizes are not cropped when printing.
+ *
+ * PDF `/Rotate` is clockwise; pdf-lib drawPage rotate is counterclockwise —
+ * bake the opposite angle or ECR pages show upside-down.
+ */
+async function addPdfPageFittedToA4(output, sourcePage, margin = 10) {
+  const pageRotateCw = ((Number(sourcePage.getRotation()?.angle) || 0) % 360 + 360) % 360;
+  const drawRotateCcw = (360 - pageRotateCw) % 360;
+  const size = sourcePage.getSize();
+  const mediaW = size.width;
+  const mediaH = size.height;
+  const visualW = pageRotateCw === 90 || pageRotateCw === 270 ? mediaH : mediaW;
+  const visualH = pageRotateCw === 90 || pageRotateCw === 270 ? mediaW : mediaH;
+  const target = visualW > visualH ? A4_LANDSCAPE : A4_PORTRAIT;
+  const maxW = target.width - margin * 2;
+  const maxH = target.height - margin * 2;
+  const scale = Math.min(maxW / visualW, maxH / visualH, 1);
+  const drawVisualW = visualW * scale;
+  const drawVisualH = visualH * scale;
+  const offsetX = (target.width - drawVisualW) / 2;
+  const offsetY = (target.height - drawVisualH) / 2;
+  const [embedded] = await output.embedPages([sourcePage]);
+  const page = output.addPage([target.width, target.height]);
+
+  if (drawRotateCcw === 90) {
+    page.drawPage(embedded, {
+      x: offsetX + drawVisualW,
+      y: offsetY,
+      xScale: scale,
+      yScale: scale,
+      rotate: degrees(90),
+    });
+    return;
+  }
+  if (drawRotateCcw === 270) {
+    page.drawPage(embedded, {
+      x: offsetX,
+      y: offsetY + drawVisualH,
+      xScale: scale,
+      yScale: scale,
+      rotate: degrees(270),
+    });
+    return;
+  }
+  if (drawRotateCcw === 180) {
+    page.drawPage(embedded, {
+      x: offsetX + drawVisualW,
+      y: offsetY + drawVisualH,
+      xScale: scale,
+      yScale: scale,
+      rotate: degrees(180),
+    });
+    return;
+  }
+
+  page.drawPage(embedded, {
+    x: offsetX,
+    y: offsetY,
+    xScale: scale,
+    yScale: scale,
+  });
+}
+
 /** Append one uploaded source (PDF or image) into an output PDF. Returns pages added. */
 async function appendGlobalSourceToPdf(output, buffer, source = {}) {
   if (!buffer?.length) return 0;
@@ -1621,9 +1807,11 @@ async function appendGlobalSourceToPdf(output, buffer, source = {}) {
 
   if (isPdf) {
     const pdf = await PDFDocument.load(buffer, { ignoreEncryption: true, updateMetadata: false });
-    const pages = await output.copyPages(pdf, pdf.getPageIndices());
-    pages.forEach((page) => output.addPage(page));
-    return pages.length;
+    const indices = pdf.getPageIndices();
+    for (const index of indices) {
+      await addPdfPageFittedToA4(output, pdf.getPage(index));
+    }
+    return indices.length;
   }
 
   if (
@@ -1676,7 +1864,7 @@ async function getGlobalStatutoryDocumentFile({ month, docType }) {
  * Split uploaded statutory PDFs by location employees, store source + location PDFs (Mongo + Cloudinary).
  */
 async function distributeStatutoryDocuments(input) {
-  const {
+  let {
     docType,
     month,
     files,
@@ -1706,6 +1894,44 @@ async function distributeStatutoryDocuments(input) {
     });
   }
 
+  const expiresAt = retentionExpiresAt();
+
+  // ESIC / ECR: many PDFs can exist for one month. Save the new upload(s), then
+  // rematch EVERY stored source together and rebuild location packs from scratch
+  // so unmatched pages from other PDFs are not blindly merged in.
+  if (REMATCH_ALL_SOURCE_TYPES.has(docType)) {
+    if (persistSources) {
+      const incomingPageCounts = [];
+      for (const file of files) {
+        if (!isPdfUpload(file)) {
+          incomingPageCounts.push(0);
+          continue;
+        }
+        incomingPageCounts.push(await countPdfPagesSafe(file.buffer, password));
+      }
+      await appendSourceUploads({
+        month,
+        docType,
+        files,
+        uploadedBy,
+        expiresAt,
+        stats: {
+          pageCounts: incomingPageCounts,
+          locationCount: 0,
+          matchedEmployeeCount: 0,
+          matchedPages: 0,
+        },
+      });
+      persistSources = false;
+    }
+
+    files = await loadMonthSourceFiles(month, docType);
+    if (!files.length) {
+      throw httpError(404, 'No stored PDF data found for this month. Re-upload the statutory PDF files.');
+    }
+    replaceLocationDocs = true;
+  }
+
   if (replaceLocationDocs) {
     const existingLocations = await LocationStatutoryDocument.find({ month, docType })
       .select('_id cloudinaryPublicId cloudinaryResourceType')
@@ -1716,7 +1942,6 @@ async function distributeStatutoryDocuments(input) {
     }
   }
 
-  const expiresAt = retentionExpiresAt();
   const sourceDocs = [];
   const sourcePages = [];
   const sourceBuffers = [];
@@ -1893,6 +2118,9 @@ async function distributeStatutoryDocuments(input) {
       const matches = findMatchesInPage(docType, pageTexts[pageIndex], indexes);
       if (!matches.size) continue;
       matchedPages += 1;
+      const matchKeysByEmployee = matches.matchKeysByEmployee instanceof Map
+        ? matches.matchKeysByEmployee
+        : new Map();
 
       // Keep each location's own employees only — never attach another location's people.
       const locationGroups = new Map();
@@ -1913,10 +2141,16 @@ async function distributeStatutoryDocuments(input) {
           });
         }
         const bucket = byLocation.get(locationKey);
+        const locationMatchKeys = [...new Set(
+          locationEmployees.flatMap((employee) => (
+            [...(matchKeysByEmployee.get(String(employee._id)) || [])]
+          )),
+        )];
         bucket.pageRefs.push({
           sourceIndex,
           pageIndex,
           employees: locationEmployees,
+          matchKeys: locationMatchKeys,
         });
         for (const employee of locationEmployees) {
           bucket.employees.set(String(employee._id), employee);
@@ -1961,6 +2195,12 @@ async function distributeStatutoryDocuments(input) {
           const byId = new Map(existingRef.employees.map((employee) => [String(employee._id), employee]));
           for (const employee of ref.employees || []) byId.set(String(employee._id), employee);
           existingRef.employees = [...byId.values()];
+          if (Array.isArray(ref.matchKeys) && ref.matchKeys.length) {
+            existingRef.matchKeys = [...new Set([
+              ...(existingRef.matchKeys || []),
+              ...ref.matchKeys,
+            ])];
+          }
           if (Array.isArray(ref.highlightRects)) {
             existingRef.highlightRects = [
               ...(existingRef.highlightRects || []),
@@ -1975,6 +2215,7 @@ async function distributeStatutoryDocuments(input) {
         sourceIndex: ref.sourceIndex,
         pageIndex: ref.pageIndex,
         employees: [...(ref.employees || [])],
+        ...(Array.isArray(ref.matchKeys) && ref.matchKeys.length ? { matchKeys: [...ref.matchKeys] } : {}),
         ...(Array.isArray(ref.highlightRects) ? { highlightRects: [...ref.highlightRects] } : {}),
       });
     }
@@ -2261,11 +2502,21 @@ async function listStatutoryDocuments({ month, docType, organizationId, location
 const BANK_TX_PAGE_SIZE = 10;
 const BANK_TX_MAX_PAGE_SIZE = 100;
 
+/** Cast id strings for aggregation $match (Mongoose find() casts; aggregate does not). */
+function asObjectId(value) {
+  if (!value) return null;
+  if (value instanceof mongoose.Types.ObjectId) return value;
+  if (mongoose.isValidObjectId(value)) return new mongoose.Types.ObjectId(String(value));
+  return null;
+}
+
 function bankStatementScopeFilter({ month, locationId, organizationId } = {}) {
   const parts = [notExpiredFilter()];
   if (month) parts.push({ month });
-  if (locationId) parts.push({ locationId });
-  if (organizationId) parts.push({ organizationId });
+  const locationObjectId = asObjectId(locationId);
+  if (locationObjectId) parts.push({ locationId: locationObjectId });
+  const organizationObjectId = asObjectId(organizationId);
+  if (organizationObjectId) parts.push({ organizationId: organizationObjectId });
   return parts.length === 1 ? parts[0] : { $and: parts };
 }
 
@@ -2273,8 +2524,10 @@ function bankStatementListFilter({ month, status, locationId, organizationId, se
   const parts = [notExpiredFilter()];
   if (month) parts.push({ month });
   if (status && status !== 'ALL') parts.push({ status });
-  if (locationId) parts.push({ locationId });
-  if (organizationId) parts.push({ organizationId });
+  const locationObjectId = asObjectId(locationId);
+  if (locationObjectId) parts.push({ locationId: locationObjectId });
+  const organizationObjectId = asObjectId(organizationId);
+  if (organizationObjectId) parts.push({ organizationId: organizationObjectId });
   if (search && String(search).trim()) {
     const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(escaped, 'i');
@@ -2335,6 +2588,16 @@ async function listBankStatementTransactions({
   page,
   limit,
 } = {}) {
+  // Promote unique name/account REVIEW rows so Get All Documents readiness includes them.
+  if (month && locationId) {
+    try {
+      const { promoteUniqueMatchesForLocation } = require('./bankStatementClonePdfService');
+      await promoteUniqueMatchesForLocation({ month, locationId, organizationId });
+    } catch (error) {
+      console.warn('Bank statement unique-match promote skipped:', error.message || error);
+    }
+  }
+
   const scopeFilter = bankStatementScopeFilter({ month, locationId, organizationId });
   const listFilter = bankStatementListFilter({ month, status, locationId, organizationId, search });
 

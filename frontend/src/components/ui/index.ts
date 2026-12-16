@@ -33,10 +33,11 @@ export {
 	WalletArt,
 	WarningArt,
 } from './StatArt';
-export { BoxIcon, BuildingIcon, FileIcon, FolderIcon, GridIcon, ListIcon, MapPinIcon, MoreVerticalIcon, PeopleIcon, PercentIcon, PrintIcon, WalletIcon } from './icons';
+export { BoxIcon, BuildingIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, GridIcon, ListIcon, MapPinIcon, MoreVerticalIcon, PeopleIcon, PercentIcon, PrintIcon, WalletIcon } from './icons';
 export { default as MasterDataSelect } from './MasterDataSelect';
 export { default as PageHeader } from './PageHeader';
 export { default as Pagination } from './Pagination';
+export { default as ScrollableNav } from './ScrollableNav';
 export { default as SearchInput } from './SearchInput';
 export { AppShellSkeleton, ChartSkeleton, DetailsSkeleton, ListSkeleton } from './Skeletons';
 export { default as StatCard } from './StatCard';

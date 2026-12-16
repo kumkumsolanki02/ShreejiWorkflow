@@ -6,6 +6,7 @@ const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
 const BankStatementTransaction = require('../models/BankStatementTransaction');
 const StatutorySourceUpload = require('../models/StatutorySourceUpload');
 const Location = require('../models/Location');
+const Employee = require('../models/Employee');
 const { httpError } = require('../utils/httpError');
 const {
   getSignedStatutoryDownloadUrl,
@@ -14,7 +15,127 @@ const {
   parseBankStatementHeader,
   normalizePnbBranchFields,
   parseBankTransactionText,
+  normalizeName,
+  normalizeAccountNumber,
 } = require('./bankStatementMatchingService');
+
+function notExpiredFilter(now = new Date()) {
+  return {
+    $or: [
+      { expiresAt: { $gt: now } },
+      { expiresAt: null },
+      { expiresAt: { $exists: false } },
+    ],
+  };
+}
+
+/**
+ * Older uploads leave unique employee-name hits as REVIEW_REQUIRED (account in statement
+ * differs from master) with no locationId — so Get All Documents / clone PDF skip them.
+ * Promote unique full-account or unique-name matches for this location to EXACT_MATCH.
+ */
+async function promoteUniqueMatchesForLocation({ month, locationId, organizationId } = {}) {
+  if (!month || !locationId) return 0;
+
+  const employeeFilter = { locationId, status: 'active' };
+  if (organizationId) employeeFilter.organizationId = organizationId;
+
+  const [employees, location] = await Promise.all([
+    Employee.find(employeeFilter)
+      .select('_id name organizationId locationId bankAccountNumber bankAccountHolder')
+      .lean(),
+    Location.findById(locationId).select('_id name workName organizationId').lean(),
+  ]);
+  if (!employees.length) return 0;
+
+  const locationLabel = String(location?.name || location?.workName || '').slice(0, 200);
+  const byAccount = new Map();
+  const byName = new Map();
+
+  for (const employee of employees) {
+    const account = normalizeAccountNumber(employee.bankAccountNumber);
+    if (account.length >= 9) {
+      if (!byAccount.has(account)) byAccount.set(account, []);
+      byAccount.get(account).push(employee);
+    }
+    const nameKey = normalizeName(employee.name) || normalizeName(employee.bankAccountHolder);
+    if (nameKey) {
+      if (!byName.has(nameKey)) byName.set(nameKey, []);
+      byName.get(nameKey).push(employee);
+    }
+  }
+
+  const reviewRows = await BankStatementTransaction.find({
+    month,
+    status: { $in: ['REVIEW_REQUIRED', 'UNMATCHED'] },
+    ...notExpiredFilter(),
+  })
+    .select('_id accountNumber beneficiaryName matchedEmployeeName particulars status')
+    .lean();
+  if (!reviewRows.length) return 0;
+
+  const ops = [];
+  const seen = new Set();
+
+  for (const row of reviewRows) {
+    const rowId = String(row._id);
+    if (seen.has(rowId)) continue;
+
+    const account = normalizeAccountNumber(row.accountNumber);
+    let employee = null;
+    let method = '';
+
+    if (account.length >= 9) {
+      const accountHits = byAccount.get(account) || [];
+      if (accountHits.length === 1) {
+        employee = accountHits[0];
+        method = 'EXACT_ACCOUNT_PROMOTE';
+      }
+    }
+
+    if (!employee) {
+      const nameKey = normalizeName(row.beneficiaryName) || normalizeName(row.matchedEmployeeName);
+      if (nameKey) {
+        const nameHits = byName.get(nameKey) || [];
+        if (nameHits.length === 1) {
+          employee = nameHits[0];
+          method = 'UNIQUE_NAME_PROMOTE';
+        }
+      }
+    }
+
+    if (!employee) continue;
+    seen.add(rowId);
+    ops.push({
+      updateOne: {
+        filter: { _id: row._id },
+        update: {
+          $set: {
+            status: 'EXACT_MATCH',
+            matchingLevel: method === 'EXACT_ACCOUNT_PROMOTE' ? 2 : 3,
+            matchingMethod: method,
+            confidenceScore: method === 'EXACT_ACCOUNT_PROMOTE' ? 95 : 80,
+            matchingReasons: [
+              method === 'EXACT_ACCOUNT_PROMOTE'
+                ? 'Promoted unique full account match for Get All Documents'
+                : 'Promoted unique employee name match for Get All Documents',
+            ],
+            reviewStatus: 'CONFIRMED',
+            matchedEmployeeId: employee._id,
+            matchedEmployeeName: String(employee.name || '').slice(0, 120),
+            organizationId: employee.organizationId || organizationId || location?.organizationId || null,
+            locationId: employee.locationId || locationId,
+            locationName: locationLabel,
+          },
+        },
+      },
+    });
+  }
+
+  if (!ops.length) return 0;
+  const result = await BankStatementTransaction.bulkWrite(ops, { ordered: false });
+  return result.modifiedCount || result.nModified || ops.length;
+}
 
 const PNB_HEADER_PATH = path.join(__dirname, '../assets/pnb-statement-header.png');
 let cachedPnbHeaderBytes = null;
@@ -462,36 +583,55 @@ async function loadSourcePdfBuffer(source) {
   return null;
 }
 
-const SOURCE_SELECT = '+file statementHeader cloudinaryPublicId cloudinaryUrl cloudinaryResourceType fileName';
+const SOURCE_SELECT = '+file statementHeader cloudinaryPublicId cloudinaryUrl cloudinaryResourceType fileName month';
+
+/** Parse DD-MM-YYYY / DD/MM/YYYY → { year, month } or null. */
+function parseIndianDateParts(value) {
+  const match = /^(\d{2})[\/-](\d{2})[\/-](\d{4})$/.exec(String(value || '').trim());
+  if (!match) return null;
+  return { day: Number(match[1]), month: Number(match[2]), year: Number(match[3]) };
+}
+
+/** Prefer a source whose Statement Period mentions the selected payroll month. */
+function statementPeriodOverlapsMonth(period, month) {
+  if (!period || !month || !/^\d{4}-\d{2}$/.test(month)) return false;
+  const wantYear = Number(month.slice(0, 4));
+  const wantMonth = Number(month.slice(5, 7));
+  const text = String(period);
+  for (const token of text.match(/\d{2}[\/-]\d{2}[\/-]\d{4}/g) || []) {
+    const parts = parseIndianDateParts(token);
+    if (parts && parts.year === wantYear && parts.month === wantMonth) return true;
+  }
+  const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const name = monthNames[wantMonth - 1];
+  if (name && new RegExp(`${name}[a-z]*[\\s\\-/]*${wantYear}`, 'i').test(text)) return true;
+  if (text.includes(`${String(wantMonth).padStart(2, '0')}-${wantYear}`) || text.includes(`${wantYear}-${String(wantMonth).padStart(2, '0')}`)) {
+    return true;
+  }
+  return false;
+}
 
 /**
- * Prefer the source upload for this month. If it was deleted but DB rows still point at the
- * same original PDF filename, reuse that upload so Get All Documents can still prepend page 1
- * (bank logo / account header).
+ * Only use bank statement uploads for the requested month.
+ * Never fall back to another month's PDF (same filename elsewhere used to mix headers/periods).
  */
 async function findBankStatementSource(month) {
-  const forMonth = await StatutorySourceUpload.findOne({
+  if (!month || !/^\d{4}-\d{2}$/.test(String(month))) return null;
+
+  const forMonth = await StatutorySourceUpload.find({
     month,
     docType: 'bank_statement',
+    ...notExpiredFilter(),
   })
     .sort({ createdAt: -1 })
     .select(SOURCE_SELECT)
     .lean();
-  if (forMonth) return forMonth;
+  if (!forMonth.length) return null;
 
-  const sourceNames = (await BankStatementTransaction.distinct('sourceFileName', {
-    month,
-    sourceFileName: { $nin: [null, ''] },
-  })).filter(Boolean);
-  if (!sourceNames.length) return null;
-
-  return StatutorySourceUpload.findOne({
-    docType: 'bank_statement',
-    fileName: { $in: sourceNames },
-  })
-    .sort({ createdAt: -1 })
-    .select(SOURCE_SELECT)
-    .lean();
+  const overlapping = forMonth.find((source) => (
+    statementPeriodOverlapsMonth(source.statementHeader?.statementPeriod, month)
+  ));
+  return overlapping || forMonth[0];
 }
 
 /**
@@ -535,16 +675,27 @@ async function generateLocationBankStatementClonePdf({ organizationId, locationI
     throw httpError(400, 'Choose a valid month (YYYY-MM).');
   }
 
+  // Promote unique name/account REVIEW rows so Get All Documents can include this location.
+  try {
+    await promoteUniqueMatchesForLocation({ month, locationId, organizationId });
+  } catch (error) {
+    console.warn('Bank statement unique-match promote skipped:', error.message || error);
+  }
+
+  // Scope by payroll `month` + location only. Do not also require organizationId —
+  // some older rows have null org, and locationId already pins the site.
+  // Do not filter by transactionDate calendar month: a Nov payroll upload can
+  // legitimately contain late-Oct / early-Nov payment dates.
+  const now = new Date();
   const [location, transactions, sourceInfo] = await Promise.all([
     Location.findById(locationId).select('_id name workName opNumber organizationId').lean(),
     BankStatementTransaction.find({
       month,
       locationId,
-      ...(organizationId ? { organizationId } : {}),
       status: 'EXACT_MATCH',
       // Same 5-month retention as Statutory PDFs / Bank Data purge.
       $or: [
-        { expiresAt: { $gt: new Date() } },
+        { expiresAt: { $gt: now } },
         { expiresAt: null },
         { expiresAt: { $exists: false } },
       ],
@@ -562,6 +713,7 @@ async function generateLocationBankStatementClonePdf({ organizationId, locationI
   }
 
   const locationLabel = location?.name || location?.workName || 'location';
+  void organizationId;
 
   const built = await buildClonedBankStatementPdfBuffer({
     statementHeader: sourceInfo.statementHeader,
@@ -583,5 +735,6 @@ async function generateLocationBankStatementClonePdf({ organizationId, locationI
 module.exports = {
   buildClonedBankStatementPdfBuffer,
   generateLocationBankStatementClonePdf,
+  promoteUniqueMatchesForLocation,
   resolveSourceForMonth,
 };

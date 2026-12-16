@@ -34,9 +34,12 @@ import {
 	listStatutoryDocuments,
 	type StatutoryDocType,
 } from '../../../services/statutoryDocumentService';
+import { loadDocumentSettings } from '../../../services/settingsService';
 import { downloadBlob, type PdfAction } from '../../../utils/pdfOutput';
 import {
+	DEFAULT_PACK_DOCUMENT_ORDER,
 	downloadLocationDocumentsPack,
+	parsePackDocumentOrder,
 	type PackDocumentKey,
 	type PackStepStatus,
 } from '../utils/locationDocumentsPack';
@@ -47,7 +50,8 @@ type LocationGetAllDocumentsPageProps = {
 	locationId: string;
 	locationName?: string;
 	locationOpNumber?: string;
-	locationAddress?: string;
+	/** Location work name used in cover letter subject / undertaking. */
+	locationWorkName?: string;
 };
 
 type DocKey = PackDocumentKey;
@@ -65,7 +69,7 @@ const DOCUMENTS: DocOption[] = [
 		key: 'cover_letter',
 		title: 'Cover letter',
 		formLabel: 'RA bill letter',
-		description: 'Cover letter and labour-payment undertaking — printed first in the PDF pack.',
+		description: 'Cover letter and labour-payment undertaking for the PDF pack.',
 		icon: <FileIcon boxSize={5} />,
 	},
 	{
@@ -145,6 +149,13 @@ const DOCUMENTS: DocOption[] = [
 		description: 'Second global monthly ESIC transaction PDF from Statutory PDFs — same file for every location.',
 		icon: <FileIcon boxSize={5} />,
 	},
+	{
+		key: 'extra_documents',
+		title: 'Extra documents',
+		formLabel: 'Extras',
+		description: 'Optional extra PDFs from Statutory PDFs — included for every location when uploaded.',
+		icon: <FileIcon boxSize={5} />,
+	},
 ];
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -190,7 +201,7 @@ function LocationGetAllDocumentsPage({
 	locationId,
 	locationName,
 	locationOpNumber,
-	locationAddress,
+	locationWorkName,
 }: LocationGetAllDocumentsPageProps) {
 	const toast = useToast();
 	const maxMonth = monthValue(new Date());
@@ -211,6 +222,7 @@ function LocationGetAllDocumentsPage({
 		pf_provisional_challan: true,
 		esic_transaction_details: true,
 		esic_transaction_details_2: true,
+		extra_documents: true,
 	});
 	const [isDownloading, setIsDownloading] = useState(false);
 	const [isDownloadingClone, setIsDownloadingClone] = useState(false);
@@ -220,12 +232,38 @@ function LocationGetAllDocumentsPage({
 	const [activeStepKey, setActiveStepKey] = useState<PackDocumentKey | null>(null);
 	const [statutoryReady, setStatutoryReady] = useState<Partial<Record<StatutoryDocType, boolean>>>({});
 	const [bankCloneCount, setBankCloneCount] = useState(0);
+	const [documentOrder, setDocumentOrder] = useState<PackDocumentKey[]>(DEFAULT_PACK_DOCUMENT_ORDER);
 
-	const selectedDocs = useMemo(() => DOCUMENTS.filter((doc) => enabled[doc.key]), [enabled]);
+	const orderedDocuments = useMemo(() => {
+		const byKey = new Map(DOCUMENTS.map((doc) => [doc.key, doc]));
+		return documentOrder
+			.map((key) => byKey.get(key))
+			.filter((doc): doc is DocOption => Boolean(doc));
+	}, [documentOrder]);
+
+	const selectedDocs = useMemo(
+		() => orderedDocuments.filter((doc) => enabled[doc.key]),
+		[orderedDocuments, enabled],
+	);
 	const selectedMonths = useMemo(
 		() => (rangeMode === 'single' ? (month ? [month] : []) : monthsBetween(fromMonth, toMonth)),
 		[rangeMode, month, fromMonth, toMonth],
 	);
+
+	useEffect(() => {
+		let cancelled = false;
+		void loadDocumentSettings('get-all-documents')
+			.then((settings) => {
+				if (cancelled) return;
+				setDocumentOrder(parsePackDocumentOrder(settings.documentOrder));
+			})
+			.catch(() => {
+				if (!cancelled) setDocumentOrder(DEFAULT_PACK_DOCUMENT_ORDER);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -248,6 +286,7 @@ function LocationGetAllDocumentsPage({
 					pf_provisional_challan: false,
 					esic_transaction_details: false,
 					esic_transaction_details_2: false,
+					extra_documents: false,
 				};
 				for (const row of result.documents) {
 					ready[row.docType] = true;
@@ -259,6 +298,7 @@ function LocationGetAllDocumentsPage({
 						|| row.docType === 'pf_provisional_challan'
 						|| row.docType === 'esic_transaction_details'
 						|| row.docType === 'esic_transaction_details_2'
+						|| row.docType === 'extra_documents'
 					) {
 						ready[row.docType] = true;
 					}
@@ -336,7 +376,7 @@ function LocationGetAllDocumentsPage({
 				locationId,
 				locationName,
 				locationOpNumber,
-				locationAddress,
+				locationWorkName: locationWorkName || locationName,
 				months: selectedMonths,
 				documents: selectedDocs.map((doc) => doc.key),
 				action,
@@ -583,7 +623,7 @@ function LocationGetAllDocumentsPage({
 
 					{/* Modern 2-column selectable document cards */}
 					<SimpleGrid columns={{ base: 1, md: 2 }} spacing={3.5}>
-						{DOCUMENTS.map((doc, index) => {
+						{orderedDocuments.map((doc, index) => {
 							const isOn = enabled[doc.key];
 							const statutoryKey: StatutoryDocType | null =
 								doc.key === 'bank_statement'
@@ -593,6 +633,7 @@ function LocationGetAllDocumentsPage({
 								|| doc.key === 'pf_provisional_challan'
 								|| doc.key === 'esic_transaction_details'
 								|| doc.key === 'esic_transaction_details_2'
+								|| doc.key === 'extra_documents'
 									? doc.key
 									: null;
 							const isStatutory = statutoryKey !== null;

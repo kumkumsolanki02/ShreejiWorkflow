@@ -7,7 +7,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 /** Values that price an invoice or a wage register; earlier values are kept so old months use old rates. */
 const RATE_FIELDS = {
-	invoice: ['epfRate', 'epfWageCeiling', 'esicRate', 'bonusRate', 'bonusWageCeiling', 'contractorProfitRate', 'serviceChargeRate', 'relievingRate', 'monthDays'],
+	invoice: ['epfRate', 'epfWageCeiling', 'esicRate', 'esicWageCeiling', 'bonusRate', 'bonusWageCeiling', 'contractorProfitRate', 'serviceChargeRate', 'relievingRate', 'monthDays'],
 	wageRegister: ['bonusRate', 'bonusWageCeiling', 'epfRate', 'epfWageCeiling', 'esiRate', 'esiWageCeiling', 'overtimeHoursPerDay', 'overtimeRateMultiplier'],
 };
 
@@ -59,7 +59,7 @@ const DOCUMENT_FIELDS = {
 		esiRate: { label: 'ESI rate (%)', max: 10, number: { min: 0, max: 100 }, required: true, default: '0.75' },
 		esiWageCeiling: { label: 'ESI wage ceiling', max: 12, number: { min: 0, max: 10000000 }, default: '21000' },
 		overtimeHoursPerDay: { label: 'Normal working hours in a day', max: 5, number: { min: 1, max: 24 }, blankUsesDefault: true, default: '8' },
-		overtimeRateMultiplier: { label: 'Overtime rate (times the hourly wage)', max: 5, number: { min: 0, max: 10 }, blankUsesDefault: true, default: '2' },
+		overtimeRateMultiplier: { label: 'Overtime rate (times the hourly wage)', max: 5, number: { min: 0, max: 10 }, blankUsesDefault: true, default: '1' },
 		ratesEffectiveFrom: { label: 'Rates effective from', max: 7, month: true, default: '' },
 		signatoryCompany: { label: 'Signatory company line', max: 120, default: 'FOR:-SHREEJI CARETAKER COMPANY' },
 		signatoryTitle: { label: 'Signatory title', max: 60, default: 'Proprietor / Manager' },
@@ -108,6 +108,7 @@ const DOCUMENT_FIELDS = {
 		startNumber: { label: 'First invoice number of the year', max: 8, number: { min: 1, max: 9999999 }, default: '1' },
 		epfRate: { label: 'EPF on wages (%)', max: 10, number: { min: 0, max: 100 }, default: '13' },
 		esicRate: { label: 'ESIC on wages (%)', max: 10, number: { min: 0, max: 100 }, default: '3.25' },
+		esicWageCeiling: { label: 'ESIC wage ceiling per month', max: 12, number: { min: 0, max: 10000000 }, blankUsesDefault: true, default: '21000' },
 		bonusRate: { label: 'Bonus on wages (%)', max: 10, number: { min: 0, max: 100 }, default: '8.33' },
 		bonusWageCeiling: { label: 'Bonus wage ceiling per month', max: 12, number: { min: 0, max: 10000000 }, blankUsesDefault: true, default: '21000' },
 		epfWageCeiling: { label: 'EPF wage ceiling per month', max: 12, number: { min: 0, max: 10000000 }, blankUsesDefault: true, default: '0' },
@@ -193,7 +194,49 @@ const DOCUMENT_FIELDS = {
 			default: 'For-Shreeji Caretaker Company\nSignature of Authorised Person',
 		},
 	},
+	getAllDocuments: {
+		documentOrder: {
+			label: 'Document order',
+			max: 500,
+			required: true,
+			default: [
+				'cover_letter',
+				'attendance',
+				'invoice',
+				'bank_invoice',
+				'wage_register',
+				'bank_statement',
+				'epf_ecr',
+				'esic',
+				'payment_confirmation_receipt',
+				'pf_provisional_challan',
+				'esic_transaction_details',
+				'esic_transaction_details_2',
+				'extra_documents',
+			].join(','),
+		},
+	},
 };
+
+const GET_ALL_DOCUMENT_KEYS = new Set(
+	String(DOCUMENT_FIELDS.getAllDocuments.documentOrder.default).split(',').map((key) => key.trim()).filter(Boolean),
+);
+
+function normalizeGetAllDocumentOrder(raw = '') {
+	const seen = new Set();
+	const ordered = [];
+	for (const part of String(raw || '').split(/[,\n]+/)) {
+		const key = part.trim();
+		if (!key || seen.has(key) || !GET_ALL_DOCUMENT_KEYS.has(key)) continue;
+		seen.add(key);
+		ordered.push(key);
+	}
+	for (const key of GET_ALL_DOCUMENT_KEYS) {
+		if (seen.has(key)) continue;
+		ordered.push(key);
+	}
+	return ordered.join(',');
+}
 
 const ROUTE_TYPES = {
 	'salary-slip': 'salarySlip',
@@ -202,6 +245,7 @@ const ROUTE_TYPES = {
 	'bank-letter': 'bankLetter',
 	invoice: 'invoice',
 	'cover-letter': 'coverLetter',
+	'get-all-documents': 'getAllDocuments',
 };
 
 function resolveType(type) {
@@ -230,6 +274,9 @@ function publicSettings(key, document) {
 	}
 	if (key === 'wageRegister' && typeof values.note === 'string') {
 		values.note = normalizeAreaPlaceholder(values.note);
+	}
+	if (key === 'getAllDocuments' && typeof values.documentOrder === 'string') {
+		values.documentOrder = normalizeGetAllDocumentOrder(values.documentOrder);
 	}
 	const history = RATE_FIELDS[key]
 		? { rateHistory: (document?.rateHistory || []).map(({ values: old, fromMonth, toMonth, changedAt }) => ({
@@ -330,6 +377,10 @@ async function updateDocumentSettings(user, type, input = {}) {
 		}
 		values[field] = rule.email ? value.toLowerCase() : value;
 	});
+
+	if (key === 'getAllDocuments') {
+		values.documentOrder = normalizeGetAllDocumentOrder(values.documentOrder);
+	}
 
 	const imageFields = Object.keys(DOCUMENT_FIELDS[key]).filter((field) => DOCUMENT_FIELDS[key][field].cloudinaryImage);
 	const previous = imageFields.length || RATE_FIELDS[key] ? await DocumentSettings.findOne({ key }).lean() : null;

@@ -2,7 +2,7 @@ import { RepeatIcon } from '@chakra-ui/icons';
 import { Box, Flex, Input, SimpleGrid, Stack, Text, Textarea } from '@chakra-ui/react';
 import { ActionButton, FormInput } from '../../../components/ui';
 import { COMPONENT_LABELS, type InvoiceItem } from '../../../services/invoiceService';
-import { money } from '../utils/invoiceDocument';
+import { money, moneyRate, quantity } from '../utils/invoiceDocument';
 
 export type InvoiceDraft = {
 	invoiceNumber: string;
@@ -103,19 +103,19 @@ function InvoiceMonthEditor({ periodLabel, draft, isSaved, onChange, onItemChang
 								<Input {...cellField} aria-label="Unit" maxLength={20} value={item.unit} onChange={(event) => onItemChange(index, { unit: event.target.value })} />
 							)}
 							{item.component ? (
-								<Text textAlign="center" fontSize="sm" fontWeight="600" color="slate.700" title="From attendance — press Refill from attendance to update">{item.qty}</Text>
+								<Text textAlign="center" fontSize="sm" fontWeight="600" color="slate.700" title="From attendance — press Refill from attendance to update">{quantity(item.qty, item.qtyDecimals ?? 3)}</Text>
 							) : (
 								<Input {...cellField} aria-label="Quantity" type="number" min={0} step="0.001" value={item.qty} onChange={(event) => onItemChange(index, { qty: Number(event.target.value) || 0 })} />
 							)}
 							{isFixedRate(item) ? (
-								<Input {...cellField} aria-label="Rate" type="number" min={0} step="0.01" value={item.rate} onChange={(event) => onItemChange(index, { rate: Number(event.target.value) || 0 })} />
+								<Input {...cellField} aria-label="Rate" type="number" min={0} step="0.001" value={item.rate} onChange={(event) => onItemChange(index, { rate: Number(event.target.value) || 0 })} />
 							) : (
-								<Text textAlign="right" fontSize="sm" fontWeight="600" color="slate.700" title="Calculated from wages — cannot be typed">{money(item.rate)}</Text>
+								<Text textAlign="right" fontSize="sm" fontWeight="600" color="slate.700" title="Calculated from wages — cannot be typed">{moneyRate(item.rate)}</Text>
 							)}
 							<Text gridColumn={{ md: 'span 2' }} textAlign="right" fontWeight="700" color="slate.900" fontSize="sm">₹{money(item.amount)}</Text>
 							{item.rateDetail ? (
 								<Text gridColumn={{ base: 'span 2', md: 'span 12' }} fontSize="xs" color={item.rate === 0 && item.section === 'service' ? 'orange.600' : 'slate.500'}>
-									{item.component && item.component !== 'wage' ? `Amount ₹${money(item.amount)} = ${item.rateDetail}` : `Rate ${money(item.rate)} = ${item.rateDetail}`}
+									{item.component && item.component !== 'wage' ? `Amount ₹${money(item.amount)} = ${item.rateDetail}` : `Rate ${moneyRate(item.rate)} = ${item.rateDetail}`}
 								</Text>
 							) : null}
 						</SimpleGrid>

@@ -77,6 +77,7 @@ export type InvoiceSettings = {
 	startNumber: string;
 	epfRate: string;
 	esicRate: string;
+	esicWageCeiling: string;
 	bonusRate: string;
 	bonusWageCeiling: string;
 	epfWageCeiling: string;
@@ -116,6 +117,11 @@ export type CoverLetterSettings = {
 	undertakingSignatory: string;
 };
 
+/** Comma-separated PackDocumentKey order for Location → Get all documents. */
+export type GetAllDocumentsSettings = {
+	documentOrder: string;
+};
+
 export type DocumentSettingsMap = {
 	'salary-slip': SalarySlipSettings;
 	'appointment-letter': AppointmentLetterSettings;
@@ -123,6 +129,7 @@ export type DocumentSettingsMap = {
 	'bank-letter': BankLetterSettings;
 	invoice: InvoiceSettings;
 	'cover-letter': CoverLetterSettings;
+	'get-all-documents': GetAllDocumentsSettings;
 };
 
 export type DocumentType = keyof DocumentSettingsMap;
@@ -171,7 +178,7 @@ export const WAGE_REGISTER_DEFAULTS: WageRegisterSettings = {
 	esiRate: '0.75',
 	esiWageCeiling: '21000',
 	overtimeHoursPerDay: '8',
-	overtimeRateMultiplier: '2',
+	overtimeRateMultiplier: '1',
 	signatoryCompany: 'FOR:-SHREEJI CARETAKER COMPANY',
 	ratesEffectiveFrom: '',
 	signatoryTitle: 'Proprietor / Manager',
@@ -208,6 +215,7 @@ export const INVOICE_DEFAULTS: InvoiceSettings = {
 	startNumber: '1',
 	epfRate: '13',
 	esicRate: '3.25',
+	esicWageCeiling: '21000',
 	bonusRate: '8.33',
 	bonusWageCeiling: '21000',
 	epfWageCeiling: '0',
@@ -254,6 +262,24 @@ export const COVER_LETTER_DEFAULTS: CoverLetterSettings = {
 	undertakingSignatory: 'For-Shreeji Caretaker Company\nSignature of Authorised Person',
 };
 
+export const GET_ALL_DOCUMENTS_DEFAULTS: GetAllDocumentsSettings = {
+	documentOrder: [
+		'cover_letter',
+		'attendance',
+		'invoice',
+		'bank_invoice',
+		'wage_register',
+		'bank_statement',
+		'epf_ecr',
+		'esic',
+		'payment_confirmation_receipt',
+		'pf_provisional_challan',
+		'esic_transaction_details',
+		'esic_transaction_details_2',
+		'extra_documents',
+	].join(','),
+};
+
 export const DOCUMENT_DEFAULTS: DocumentSettingsMap = {
 	'salary-slip': SALARY_SLIP_DEFAULTS,
 	'appointment-letter': APPOINTMENT_LETTER_DEFAULTS,
@@ -261,6 +287,7 @@ export const DOCUMENT_DEFAULTS: DocumentSettingsMap = {
 	'bank-letter': BANK_LETTER_DEFAULTS,
 	invoice: INVOICE_DEFAULTS,
 	'cover-letter': COVER_LETTER_DEFAULTS,
+	'get-all-documents': GET_ALL_DOCUMENTS_DEFAULTS,
 };
 
 /** Earlier rate values, valid from `fromMonth` up to the month before `toMonth`. */

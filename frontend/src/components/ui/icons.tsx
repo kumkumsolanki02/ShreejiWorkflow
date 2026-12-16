@@ -169,3 +169,33 @@ export const ShieldCheckIcon = createIcon({
 		/>
 	),
 });
+
+export const ChevronLeftIcon = createIcon({
+	displayName: 'ChevronLeftIcon',
+	viewBox: '0 0 24 24',
+	path: (
+		<path
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="2.25"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			d="M15 6 9 12l6 6"
+		/>
+	),
+});
+
+export const ChevronRightIcon = createIcon({
+	displayName: 'ChevronRightIcon',
+	viewBox: '0 0 24 24',
+	path: (
+		<path
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="2.25"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			d="m9 6 6 6-6 6"
+		/>
+	),
+});

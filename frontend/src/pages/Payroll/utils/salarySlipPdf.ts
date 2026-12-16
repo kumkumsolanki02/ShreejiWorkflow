@@ -163,7 +163,7 @@ export async function downloadSalarySlipsPdf(lines: PayrollLine[], fromDate: str
     esiRate: rateOf(register.esiRate),
     esiWageCeiling: rateOf(register.esiWageCeiling),
     overtimeHoursPerDay: rateOf(register.overtimeHoursPerDay) || 8,
-    overtimeRateMultiplier: register.overtimeRateMultiplier?.trim() ? rateOf(register.overtimeRateMultiplier) : 2,
+    overtimeRateMultiplier: register.overtimeRateMultiplier?.trim() ? rateOf(register.overtimeRateMultiplier) : 1,
   };
   const signature = await loadSignatureImage(company.signatureImage);
   const pdf = new jsPDF({ format: 'a4', unit: 'mm' });

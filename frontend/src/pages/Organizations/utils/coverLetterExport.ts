@@ -5,6 +5,18 @@ import { finishPdf, type PdfAction } from '../../../utils/pdfOutput';
 const MONTH_FULL = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
 const MONTH_SHORT = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
+/** Comfortable A4 letter layout — larger body type and airier line gaps. */
+const LAYOUT = {
+	margin: 15,
+	companySize: 17,
+	letterheadSize: 10.5,
+	titleSize: 12,
+	bodySize: 11.5,
+	line: 7.2,
+	sectionGap: 6,
+	enclosureGap: 8.5,
+};
+
 export type CoverLetterDetails = {
 	letter: CoverLetterSettings;
 	partyAddress: string;
@@ -63,6 +75,30 @@ function applyPlaceholders(template: string, values: Record<string, string>) {
 	return template.replace(/\{(raOrdinal|workTitle|month)\}/gi, (_, key: string) => values[key] ?? '');
 }
 
+/** Keep “Month of NOVEMBER-2026” on one wrap unit so the month does not orphan onto the next line. */
+function withProtectedPhrases(text: string) {
+	return text
+		.replace(/\bMonth of\s+([A-Z]+-\d{4})\b/gi, (_match, month: string) => `Month of\u00A0${month}`)
+		.replace(/\bMonth of\s+/gi, 'Month of\u00A0');
+}
+
+/** Draw wrapped lines one-by-one so vertical gap matches LAYOUT.line (jsPDF array text uses a tighter factor). */
+function writeLines(
+	doc: PdfDocument,
+	text: string,
+	x: number,
+	y: number,
+	maxWidth: number,
+	lineHeight = LAYOUT.line,
+) {
+	const lines = doc.splitTextToSize(withProtectedPhrases(text), maxWidth) as string[];
+	for (const part of lines) {
+		doc.text(part, x, y);
+		y += lineHeight;
+	}
+	return y;
+}
+
 function letterheadContact(letter: CoverLetterSettings) {
 	const parts: string[] = [];
 	if (letter.landline.trim()) parts.push(`Phone No.-${letter.landline.trim()}`);
@@ -76,12 +112,12 @@ function writeLetterhead(doc: PdfDocument, letter: CoverLetterSettings, margin: 
 	let y = 18;
 
 	doc.setFont('helvetica', 'bold');
-	doc.setFontSize(16);
+	doc.setFontSize(LAYOUT.companySize);
 	doc.text(letter.companyName, center, y, { align: 'center' });
-	y += 6;
+	y += 7;
 
 	doc.setFont('helvetica', 'normal');
-	doc.setFontSize(9.5);
+	doc.setFontSize(LAYOUT.letterheadSize);
 	const addressLines = letter.registeredAddress.split('\n').map((line) => line.trim()).filter(Boolean);
 	const contact = letterheadContact(letter);
 	addressLines.forEach((line, index) => {
@@ -89,48 +125,46 @@ function writeLetterhead(doc: PdfDocument, letter: CoverLetterSettings, margin: 
 		if (index === addressLines.length - 1 && contact) text = `${text} ${contact}`;
 		const wrapped = doc.splitTextToSize(text, textWidth) as string[];
 		doc.text(wrapped, center, y, { align: 'center' });
-		y += wrapped.length * 4.4;
+		y += wrapped.length * 5.2;
 	});
 	if (!addressLines.length && contact) {
 		doc.text(contact, center, y, { align: 'center' });
-		y += 4.4;
+		y += 5.2;
 	}
 	if (letter.email.trim()) {
-		doc.setFontSize(10);
+		doc.setFontSize(LAYOUT.letterheadSize);
 		doc.text(`Mail to:- ${letter.email.trim()}`, center, y, { align: 'center' });
-		y += 5;
+		y += 5.8;
 	}
 
 	doc.setLineWidth(0.55);
 	doc.line(margin - 2, y, pageWidth - margin + 2, y);
 	doc.setLineWidth(0.2);
 	doc.line(margin - 2, y + 1.1, pageWidth - margin + 2, y + 1.1);
-	return y + 7;
+	return y + 9;
 }
 
 function writeRefDate(doc: PdfDocument, reference: string, dateText: string, margin: number, pageWidth: number, y: number) {
 	doc.setFont('helvetica', 'bold');
-	doc.setFontSize(10);
+	doc.setFontSize(LAYOUT.bodySize);
 	doc.text(`Ref:- ${reference}`, margin, y);
 	doc.text(`Date-${dateText}`, pageWidth - margin, y, { align: 'right' });
-	return y + 7;
+	return y + 8.5;
 }
 
 /** Prefer the original 2-line break before "FURNISHED…", otherwise wrap to width. */
 function undertakingTitleLines(doc: PdfDocument, title: string, maxWidth: number) {
 	const text = title.trim();
 	const breakAt = text.search(/\sFURNISHED\b/i);
+	doc.setFont('helvetica', 'bold');
+	doc.setFontSize(LAYOUT.titleSize);
 	if (breakAt > 0) {
 		const first = text.slice(0, breakAt).trim();
 		const second = text.slice(breakAt).trim();
-		doc.setFont('helvetica', 'bold');
-		doc.setFontSize(11);
 		if (doc.getTextWidth(first) <= maxWidth && doc.getTextWidth(second) <= maxWidth) {
 			return [first, second];
 		}
 	}
-	doc.setFont('helvetica', 'bold');
-	doc.setFontSize(11);
 	return doc.splitTextToSize(text, maxWidth) as string[];
 }
 
@@ -139,12 +173,12 @@ function writeUndertakingTitle(doc: PdfDocument, title: string, margin: number, 
 	const maxWidth = pageWidth - margin * 2;
 	const lines = undertakingTitleLines(doc, title, maxWidth);
 	doc.setFont('helvetica', 'bold');
-	doc.setFontSize(11);
+	doc.setFontSize(LAYOUT.titleSize);
 	lines.forEach((line) => {
 		doc.text(line, center, y, { align: 'center' });
-		y += 5.4;
+		y += 6.4;
 	});
-	return y + 6;
+	return y + 7;
 }
 
 function loaLine(details: CoverLetterDetails) {
@@ -160,8 +194,9 @@ export async function exportCoverLetterPdf(details: CoverLetterDetails, action: 
 	const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 	const pageWidth = doc.internal.pageSize.getWidth();
 	const pageHeight = doc.internal.pageSize.getHeight();
-	const margin = 14;
+	const margin = LAYOUT.margin;
 	const textWidth = pageWidth - margin * 2;
+	const { bodySize, line, sectionGap, enclosureGap } = LAYOUT;
 	const monthLabel = coverMonthLabel(details.month);
 	const placeholders = {
 		raOrdinal: raOrdinal(details.raBillNo),
@@ -180,71 +215,77 @@ export async function exportCoverLetterPdf(details: CoverLetterDetails, action: 
 
 	// Match original letter: To, + title bold; organization name/address regular weight.
 	doc.setFont('helvetica', 'bold');
-	doc.setFontSize(10);
+	doc.setFontSize(bodySize);
 	doc.text('To,', margin, y);
-	y += 5;
+	y += line;
 	if (letter.recipientTitle.trim()) {
 		doc.setFont('helvetica', 'bold');
-		doc.setFontSize(10);
+		doc.setFontSize(bodySize);
 		doc.text(letter.recipientTitle.trim(), margin, y);
-		y += 4.8;
+		y += line;
 	}
 	doc.setFont('helvetica', 'normal');
-	doc.setFontSize(10);
+	doc.setFontSize(bodySize);
 	details.partyAddress
 		.split('\n')
-		.map((line) => line.trim())
+		.map((row) => row.trim())
 		.filter(Boolean)
-		.forEach((line) => {
-			const wrapped = doc.splitTextToSize(line, textWidth * 0.88) as string[];
+		.forEach((row) => {
+			const wrapped = doc.splitTextToSize(row, textWidth * 0.9) as string[];
 			wrapped.forEach((part) => {
 				doc.text(part, margin, y);
-				y += 4.8;
+				y += line;
 			});
 		});
 
-	y += 4;
+	y += sectionGap;
 	doc.setFont('helvetica', 'bold');
-	doc.setFontSize(10);
-	const subject = doc.splitTextToSize(
+	doc.setFontSize(bodySize);
+	y = writeLines(
+		doc,
 		`Sub :- ${applyPlaceholders(letter.subjectTemplate, placeholders)}`,
+		margin,
+		y,
 		textWidth,
-	) as string[];
-	doc.text(subject, margin, y);
-	y += subject.length * 4.8 + 3;
+	);
+	y += sectionGap;
 
 	if (letter.salutation.trim()) {
 		doc.setFont('helvetica', 'normal');
-		doc.setFontSize(10);
+		doc.setFontSize(bodySize);
 		doc.text(letter.salutation.trim(), margin, y);
-		y += 6;
+		y += line + 3;
 	}
 
 	doc.setFont('helvetica', 'normal');
-	doc.setFontSize(10);
-	const intro = doc.splitTextToSize(`1. ${applyPlaceholders(letter.introTemplate, placeholders)}`, textWidth) as string[];
-	doc.text(intro, margin, y);
-	y += intro.length * 4.8 + 3;
+	doc.setFontSize(bodySize);
+	y = writeLines(
+		doc,
+		`1. ${applyPlaceholders(letter.introTemplate, placeholders)}`,
+		margin,
+		y,
+		textWidth,
+	);
+	y += sectionGap;
 
 	letter.enclosureList
 		.split('\n')
-		.map((line) => applyPlaceholders(line.trim(), placeholders))
+		.map((row) => applyPlaceholders(row.trim(), placeholders))
 		.filter(Boolean)
-		.forEach((line) => {
-			doc.text(line, margin + 4, y);
-			y += 7.2;
+		.forEach((row) => {
+			doc.text(row, margin + 4, y);
+			y += enclosureGap;
 		});
 
-	y += 4;
+	y += sectionGap;
 	if (letter.paymentRequest.trim()) {
-		const request = doc.splitTextToSize(`2. ${letter.paymentRequest.trim()}`, textWidth) as string[];
-		doc.text(request, margin, y);
-		y += request.length * 4.8 + 6;
+		y = writeLines(doc, `2. ${letter.paymentRequest.trim()}`, margin, y, textWidth);
+		y += sectionGap + 2;
 	}
 
 	if (letter.closing.trim()) {
 		doc.text(letter.closing.trim(), margin, y);
-		y += 8;
+		y += line + 4;
 	}
 
 	drawPdfSignatureBlock(doc, {
@@ -252,66 +293,62 @@ export async function exportCoverLetterPdf(details: CoverLetterDetails, action: 
 		y,
 		align: 'left',
 		signature,
-		maxWidth: 90,
-		maxHeight: 34,
+		maxWidth: 95,
+		maxHeight: 36,
 		lines: [
-			letter.signatoryCompany ? { text: letter.signatoryCompany, bold: true, fontSize: 10 } : null,
-			letter.signatoryTitle ? { text: letter.signatoryTitle, bold: true, fontSize: 10 } : null,
+			letter.signatoryCompany ? { text: letter.signatoryCompany, bold: true, fontSize: bodySize } : null,
+			letter.signatoryTitle ? { text: letter.signatoryTitle, bold: true, fontSize: bodySize } : null,
 		].filter(Boolean) as { text: string; bold?: boolean; fontSize?: number }[],
 	});
 
 	doc.addPage();
 	y = writeLetterhead(doc, letter, margin, pageWidth);
 	y = writeRefDate(doc, reference, dateText, margin, pageWidth, y);
-	y += 4;
+	y += sectionGap;
 	y = writeUndertakingTitle(doc, letter.undertakingTitle, margin, pageWidth, y);
 
 	doc.setFont('helvetica', 'bold');
-	doc.setFontSize(10);
-	const packageLines = doc.splitTextToSize(`Name of the Package :- ${details.workTitle.trim()}`, textWidth) as string[];
-	doc.text(packageLines, margin, y);
-	y += packageLines.length * 5 + 2;
+	doc.setFontSize(bodySize);
+	y = writeLines(doc, `Name of the Package :- ${details.workTitle.trim()}`, margin, y, textWidth);
+	y += 3;
 
 	const loa = loaLine(details);
 	if (loa) {
-		const loaWrapped = doc.splitTextToSize(`LOA No. GEM Contract :- ${loa}`, textWidth) as string[];
-		doc.text(loaWrapped, margin, y);
-		y += loaWrapped.length * 5 + 2;
+		y = writeLines(doc, `LOA No. GEM Contract :- ${loa}`, margin, y, textWidth);
+		y += 3;
 	}
 
-	const contractor = doc.splitTextToSize(`Name of Contractor :- ${letter.contractorName.trim()}`, textWidth) as string[];
-	doc.text(contractor, margin, y);
-	y += contractor.length * 5 + 6;
+	y = writeLines(doc, `Name of Contractor :- ${letter.contractorName.trim()}`, margin, y, textWidth);
+	y += sectionGap + 2;
 
 	doc.setFont('helvetica', 'normal');
-	const body = doc.splitTextToSize(applyPlaceholders(letter.undertakingBody, placeholders), textWidth) as string[];
-	doc.text(body, margin, y);
-	y += body.length * 5 + 8;
+	doc.setFontSize(bodySize);
+	y = writeLines(doc, applyPlaceholders(letter.undertakingBody, placeholders), margin, y, textWidth);
+	y += sectionGap + 2;
 
 	if (letter.undertakingDeclaration.trim()) {
-		const declaration = doc.splitTextToSize(letter.undertakingDeclaration.trim(), textWidth) as string[];
-		doc.text(declaration, margin, y);
-		y += declaration.length * 5 + 14;
+		y = writeLines(doc, letter.undertakingDeclaration.trim(), margin, y, textWidth);
+		y += 16;
 	}
 
-	const footerTop = Math.min(y, pageHeight - 48);
+	const footerTop = Math.min(Math.max(y, pageHeight - 56), pageHeight - 52);
 	doc.setFont('helvetica', 'bold');
-	doc.setFontSize(10);
+	doc.setFontSize(bodySize);
 	doc.text(`Date- ${dateText}`, margin, footerTop);
-	if (letter.place.trim()) doc.text(`Place- ${letter.place.trim()}`, margin, footerTop + 6);
+	if (letter.place.trim()) doc.text(`Place- ${letter.place.trim()}`, margin, footerTop + line);
 
 	const signLines = letter.undertakingSignatory
 		.split('\n')
-		.map((line) => line.trim())
+		.map((row) => row.trim())
 		.filter(Boolean)
-		.map((text) => ({ text, bold: true, fontSize: 10 }));
+		.map((text) => ({ text, bold: true, fontSize: bodySize }));
 	drawPdfSignatureBlock(doc, {
 		x: pageWidth - margin,
 		y: footerTop - 2,
 		align: 'right',
 		signature,
-		maxWidth: 90,
-		maxHeight: 34,
+		maxWidth: 95,
+		maxHeight: 36,
 		lines: signLines,
 	});
 

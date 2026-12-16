@@ -141,7 +141,7 @@ function LocationWorkspacePage({ organization, location, onBack }: LocationWorks
 								locationId={location.id}
 								locationName={locationName}
 								locationOpNumber={location.opNumber}
-								locationAddress={location.address || location.name}
+								locationWorkName={location.workName || location.name}
 							/>
 						) : missingId}
 					</TabPanel>
