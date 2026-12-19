@@ -646,7 +646,7 @@ async function calculateBankPayments(user, options = {}) {
   else if (locationIds) locationFilter._id = { $in: locationIds };
 
   const [locations, organizations, wageSettings, letter] = await Promise.all([
-    leanQuery(Location.find(locationFilter), '_id organizationId workName name designation'),
+    leanQuery(Location.find(locationFilter), '_id organizationId workName name designation designations posts'),
     User.find({ role: 'organization', ...(organizationId ? { _id: organizationId } : {}) }).select('_id organizationName').lean(),
     getSettingsFor('wageRegister', options.month),
     getSettingsFor('bankLetter'),
@@ -693,9 +693,13 @@ async function calculateBankPayments(user, options = {}) {
 
   const search = typeof options.search === 'string' ? options.search.trim().slice(0, 100) : '';
   const pattern = search ? new RegExp(escapeRegex(search), 'i') : null;
-  const rows = pattern
-    ? allRows.filter((row) => [row.employeeName, row.accountNumber, row.ifsc, row.bankName, row.organizationName, row.locationName].some((value) => pattern.test(value || '')))
-    : allRows;
+  const employeeIds = parseEmployeeIds(options.employeeIds);
+  const rows = allRows.filter((row) => {
+    if (employeeIds && !employeeIds.has(String(row.employeeId))) return false;
+    if (!pattern) return true;
+    return [row.employeeName, row.designation, row.accountNumber, row.ifsc, row.bankName, row.organizationName, row.locationName]
+      .some((value) => pattern.test(value || ''));
+  });
 
   const summary = {
     employees: rows.length,

@@ -146,6 +146,8 @@ const FRAME_X = 10;
 const FRAME_WIDTH = PAGE_WIDTH - FRAME_X * 2;
 const LEFT = 20;
 const TABLE_WIDTH = PAGE_WIDTH - LEFT * 2;
+const STAMP_MAX_WIDTH = 72;
+const STAMP_MAX_HEIGHT = 26;
 
 export async function downloadSalarySlipsPdf(lines: PayrollLine[], fromDate: string, toDate: string, action: PdfAction = 'download') {
   const [{ jsPDF }, { default: autoTable }, company, register] = await Promise.all([
@@ -170,6 +172,14 @@ export async function downloadSalarySlipsPdf(lines: PayrollLine[], fromDate: str
   const monthYear = salaryMonthYear(fromDate, toDate);
   const money = (value: number) => value.toFixed(2);
 
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(9);
+  const signatoryWidth = company.signatoryLabel ? pdf.getTextWidth(company.signatoryLabel) + 2 : 0;
+  const signatureLineStart = PAGE_WIDTH / 2 + 10 + signatoryWidth;
+  const signatureFit = signature
+    ? fitInto(signature, Math.min(STAMP_MAX_WIDTH, PAGE_WIDTH - LEFT - signatureLineStart), STAMP_MAX_HEIGHT)
+    : null;
+
   pdf.setFont('times', 'bold');
   let nameFontSize = 17;
   pdf.setFontSize(nameFontSize);
@@ -189,36 +199,32 @@ export async function downloadSalarySlipsPdf(lines: PayrollLine[], fromDate: str
     const top = slot * SLIP_HEIGHT;
     const slip = buildSalarySlip(line, monthYear, rates);
 
-    pdf.setDrawColor(0);
-    pdf.setLineWidth(0.4);
-    pdf.rect(FRAME_X, top + 8, FRAME_WIDTH, SLIP_HEIGHT - 16);
-
     pdf.setTextColor(0);
     pdf.setFont('times', 'bold');
     pdf.setFontSize(nameFontSize);
-    pdf.text(company.companyName, PAGE_WIDTH / 2, top + 19, { align: 'center' });
+    pdf.text(company.companyName, PAGE_WIDTH / 2, top + 16, { align: 'center' });
     if (addressLines.length > 0) {
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(8.5);
-      pdf.text(addressLines, PAGE_WIDTH / 2, top + 25, { align: 'center', lineHeightFactor: 1.2 });
+      pdf.text(addressLines, PAGE_WIDTH / 2, top + 21.5, { align: 'center', lineHeightFactor: 1.15 });
     }
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(10.5);
-    pdf.text(company.title, PAGE_WIDTH / 2, top + 31 + shift, { align: 'center' });
+    pdf.text(company.title, PAGE_WIDTH / 2, top + 27 + shift, { align: 'center' });
 
     pdf.setFontSize(9);
     pdf.setFont('helvetica', 'normal');
-    pdf.text(`Employee Name:- SH. ${slip.employeeName.toUpperCase()}`, LEFT + 2, top + 39 + shift);
-    pdf.text(`Designation:- ${slip.designation.toUpperCase()}`, LEFT + 2, top + 45 + shift);
+    pdf.text(`Employee Name:- SH. ${slip.employeeName.toUpperCase()}`, LEFT + 2, top + 34 + shift);
+    pdf.text(`Designation:- ${slip.designation.toUpperCase()}`, LEFT + 2, top + 39.5 + shift);
     const formLines = [company.formNumber, company.ruleReference].map((text) => text.trim());
     const formWidth = Math.max(...formLines.map((text) => pdf.getTextWidth(text)));
     formLines.forEach((text, lineIndex) => {
-      if (text) pdf.text(text, PAGE_WIDTH - LEFT - 2 - formWidth, top + 39 + shift + lineIndex * 6);
+      if (text) pdf.text(text, PAGE_WIDTH - LEFT - 2 - formWidth, top + 34 + shift + lineIndex * 5.5);
     });
-    pdf.text(`Month & Year:- ${slip.monthYear}`, PAGE_WIDTH / 2, top + 52 + shift, { align: 'center' });
+    pdf.text(`Month & Year:- ${slip.monthYear}`, PAGE_WIDTH / 2, top + 45.5 + shift, { align: 'center' });
 
     autoTable(pdf, {
-      startY: top + 55 + shift,
+      startY: top + 48.5 + shift,
       margin: { left: LEFT, right: LEFT },
       tableWidth: TABLE_WIDTH,
       theme: 'grid',
@@ -235,7 +241,7 @@ export async function downloadSalarySlipsPdf(lines: PayrollLine[], fromDate: str
       styles: {
         font: 'helvetica',
         fontSize: 8.5,
-        cellPadding: { top: 1.6, bottom: 1.6, left: 2, right: 2 },
+        cellPadding: { top: 1.05, bottom: 1.05, left: 2, right: 2 },
         textColor: 0,
         lineColor: 0,
         lineWidth: 0.25,
@@ -256,25 +262,37 @@ export async function downloadSalarySlipsPdf(lines: PayrollLine[], fromDate: str
     const tableEnd = (pdf as InstanceType<typeof jsPDF> & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? top + 100;
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(9.5);
-    pdf.text(`Rupees : ${rupeesInWords(slip.netSalary)} Rupees Only`, LEFT, tableEnd + 6);
+    pdf.text(`Rupees : ${rupeesInWords(slip.netSalary)} Rupees Only`, LEFT, tableEnd + 5);
 
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(9);
-    pdf.text(`Name of Bank:-${slip.bankName}`, LEFT + 2, tableEnd + 13);
-    pdf.text(`Bank A/C No.:-${slip.bankAccountNumber}`, PAGE_WIDTH / 2 + 10, tableEnd + 15);
-    pdf.text(`IFSC Code:-${slip.ifscCode}`, LEFT + 2, tableEnd + 19);
+    pdf.text(`Name of Bank:-${slip.bankName}`, LEFT + 2, tableEnd + 10.5);
+    pdf.text(`Bank A/C No.:-${slip.bankAccountNumber}`, PAGE_WIDTH / 2 + 10, tableEnd + 12);
+    pdf.text(`IFSC Code:-${slip.ifscCode}`, LEFT + 2, tableEnd + 15.5);
 
-    const signY = top + SLIP_HEIGHT - 14;
-    const signatoryWidth = company.signatoryLabel ? pdf.getTextWidth(company.signatoryLabel) + 2 : 0;
+    const frameTop = top + 6;
+    const frameBottom = top + SLIP_HEIGHT - 3.5;
+    const signY = frameBottom - 5;
+    const stampTop = signatureFit ? signY - signatureFit.height - 1 : signY;
+
+    pdf.setDrawColor(0);
+    pdf.setLineWidth(0.4);
+    pdf.rect(FRAME_X, frameTop, FRAME_WIDTH, frameBottom - frameTop);
+
     if (company.signatoryLabel) pdf.text(company.signatoryLabel, PAGE_WIDTH / 2 + 10, signY);
-    const lineStart = PAGE_WIDTH / 2 + 10 + signatoryWidth;
-    if (signature) {
-      const fitted = fitInto(signature, Math.min(72, PAGE_WIDTH - LEFT - lineStart), 26);
-      const imageX = lineStart + (PAGE_WIDTH - LEFT - lineStart - fitted.width) / 2;
-      pdf.addImage(signature.dataUrl, signature.format.toUpperCase(), imageX, signY - fitted.height - 1, fitted.width, fitted.height);
+    if (signature && signatureFit) {
+      const imageX = signatureLineStart + (PAGE_WIDTH - LEFT - signatureLineStart - signatureFit.width) / 2;
+      pdf.addImage(
+        signature.dataUrl,
+        signature.format.toUpperCase(),
+        imageX,
+        stampTop,
+        signatureFit.width,
+        signatureFit.height,
+      );
     }
     pdf.setLineWidth(0.2);
-    pdf.line(lineStart, signY + 0.5, PAGE_WIDTH - LEFT, signY + 0.5);
+    pdf.line(signatureLineStart, signY + 0.5, PAGE_WIDTH - LEFT, signY + 0.5);
 
     if (slot === 0 && index < lines.length - 1) {
       pdf.setLineDashPattern([1.5, 1.5], 0);

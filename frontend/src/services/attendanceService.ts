@@ -294,16 +294,20 @@ export type BankPaymentsParams = {
   organizationId?: string;
   locationId?: string;
   locationIds?: string[];
+  employeeIds?: string[];
   search?: string;
   page?: number;
   limit?: number;
 };
 
 export async function getBankPayments(params: BankPaymentsParams, signal?: AbortSignal) {
-  const { locationIds, ...rest } = params;
+  const { locationIds, employeeIds, ...rest } = params;
   const { data } = await api.get<BankPaymentsResponse>('/attendance/bank-payments', {
-    params: Object.fromEntries(Object.entries({ ...rest, locationIds: locationIds?.join(',') })
-      .filter(([, value]) => value !== undefined && value !== '')),
+    params: Object.fromEntries(Object.entries({
+      ...rest,
+      locationIds: locationIds?.join(','),
+      employeeIds: employeeIds?.join(','),
+    }).filter(([, value]) => value !== undefined && value !== '')),
     signal,
   });
   return data;
@@ -425,9 +429,14 @@ export async function getPayrollRunLocations(month: string, signal?: AbortSignal
   return data;
 }
 
-export async function getLocationsPayroll(params: { month: string; locationIds: string[]; page?: number; limit?: number }, signal?: AbortSignal) {
+export async function getLocationsPayroll(params: { month: string; locationIds: string[]; employeeIds?: string[]; search?: string; page?: number; limit?: number }, signal?: AbortSignal) {
+  const { locationIds, employeeIds, ...rest } = params;
   const { data } = await api.get<LocationsPayrollResponse>('/attendance/payroll-runs/preview', {
-    params: { ...params, locationIds: params.locationIds.join(',') },
+    params: Object.fromEntries(Object.entries({
+      ...rest,
+      locationIds: locationIds.join(','),
+      employeeIds: employeeIds?.join(','),
+    }).filter(([, value]) => value !== undefined && value !== '')),
     signal,
   });
   return data;

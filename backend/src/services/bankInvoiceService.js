@@ -255,15 +255,31 @@ async function listDocumentLocations(user, query = {}, kind = 'bank') {
   requireAdmin(user);
   requireKind(kind);
   monthRange(query.month);
-  const [payments, locations, organizations, batches, nextReference] = await Promise.all([
-    calculateBankPayments(user, { month: query.month }),
+  const [locations, organizations, batches, nextReference] = await Promise.all([
     Location.find().select('_id organizationId workName name status').lean(),
     User.find({ role: 'organization' }).select('_id organizationName name email').lean(),
     printedBatchesFor(kind, query.month),
     nextReferenceNumber(kind, query.month),
   ]);
 
-  const amounts = groupByLocation(payments.rows);
+  let amounts;
+  let periodLabel;
+  let referencePrefix;
+  if (kind === 'payroll') {
+    const locationIds = locations.map((location) => String(location._id));
+    const payroll = locationIds.length > 0
+      ? await locationsPayroll(user, query.month, locationIds)
+      : { lines: [], periodLabel: '' };
+    amounts = new Map(payrollByLocation(payroll.lines).map((group) => [group.locationId, group]));
+    const [year, monthNumber] = query.month.split('-').map(Number);
+    periodLabel = payroll.periodLabel || `${MONTH_SHORT[monthNumber - 1]} ${year}`;
+    referencePrefix = payrollReferencePrefix(query.month);
+  } else {
+    const payments = await calculateBankPayments(user, { month: query.month });
+    amounts = groupByLocation(payments.rows);
+    periodLabel = payments.periodLabel;
+    referencePrefix = payments.referencePrefix;
+  }
   const printedBy = new Map();
   for (const batch of batches) {
     for (const location of batch.locations) {
@@ -290,7 +306,7 @@ async function listDocumentLocations(user, query = {}, kind = 'bank') {
       locationStatus: location.status,
       employees: amount ? amount.employees : 0,
       total: amount ? amount.total : 0,
-      missingBankDetails: amount ? amount.missingBankDetails : 0,
+      missingBankDetails: amount ? (amount.missingBankDetails || 0) : 0,
       status: batch ? 'printed' : 'pending',
       batchId: batch ? String(batch._id) : null,
       reference: batch ? batch.reference : '',
@@ -306,8 +322,8 @@ async function listDocumentLocations(user, query = {}, kind = 'bank') {
   const all = organizationList.flatMap((group) => group.locations);
   return {
     month: query.month,
-    periodLabel: payments.periodLabel,
-    referencePrefix: kind === 'payroll' ? payrollReferencePrefix(query.month) : payments.referencePrefix,
+    periodLabel,
+    referencePrefix,
     nextReference,
     organizations: organizationList,
     summary: {
@@ -500,13 +516,25 @@ async function logDocumentActivity(user, id, body = {}, kind = 'bank') {
   return { batch: serializeBatch(batch) };
 }
 
+function lineMatchesSearch(line, search) {
+  const term = search.toLowerCase();
+  return [line.employeeName, line.designation, line.jobTitle, line.locationName, line.organizationName, line.employeeEmail]
+    .some((value) => String(value || '').toLowerCase().includes(term));
+}
+
 /** Payroll preview for the locations ticked on the Payroll page, one page at a time. */
 async function previewLocationsPayroll(user, query = {}) {
   requireAdmin(user);
   monthRange(query.month);
   const locationIds = parseLocationIds(query.locationIds);
   if (!locationIds || locationIds.length === 0) throw httpError(400, 'Select at least one location.');
-  const payroll = await locationsPayroll(user, query.month, locationIds);
+  let payroll = await locationsPayroll(user, query.month, locationIds);
+  const employeeIds = parseEmployeeIds(query.employeeIds);
+  if (employeeIds) payroll = onlyEmployees(payroll, employeeIds);
+  const search = typeof query.search === 'string' ? query.search.trim().slice(0, 100) : '';
+  if (search) {
+    payroll = onlyEmployees(payroll, new Set(payroll.lines.filter((line) => lineMatchesSearch(line, search)).map((line) => String(line.employeeId))));
+  }
   if (query.page === undefined) return payroll;
   const limit = Math.min(positiveInteger(query.limit, PREVIEW_PAGE_SIZE), MAX_PREVIEW_PAGE_SIZE);
   const totalPages = Math.max(1, Math.ceil(payroll.lines.length / limit));

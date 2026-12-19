@@ -11,6 +11,7 @@ import {
   PageHeader,
   PeopleIcon,
   PrintIcon,
+  SearchInput,
   WalletIcon,
 } from '../../components/ui';
 import { ApiError } from '../../services/api';
@@ -25,12 +26,14 @@ import {
   type BankInvoiceBatch,
   type BankInvoiceLocationsResponse,
   type LocationsPayrollResponse,
+  type PayrollLine,
 } from '../../services/attendanceService';
 import LocationPicker, { isSelectable } from '../BankInvoice/components/LocationPicker';
 import PrintedHistory from '../BankInvoice/components/PrintedHistory';
 import { PayrollSummary, PayrollTable, type PayrollSelection } from './components/PayrollShared';
 import { PAYROLL_PAGE_SIZE } from './hooks/usePayroll';
 import { exportPayrollRun, type PayrollExportKind } from './utils/payrollRunExport';
+import { downloadSalarySlipsPdf } from './utils/salarySlipPdf';
 
 type ExportKind = PayrollExportKind;
 
@@ -68,6 +71,15 @@ function monthValue(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function useDebounced<T>(value: T, delay = 300) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delay);
+    return () => window.clearTimeout(timer);
+  }, [delay, value]);
+  return debounced;
+}
+
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
 }
@@ -94,9 +106,13 @@ function AdminPayrollPage() {
   const [showHistory, setShowHistory] = useState(false);
   const [employeeScope, setEmployeeScope] = useState<EmployeeScope>('all');
   const [selectedEmployees, setSelectedEmployees] = useState<Set<string>>(() => new Set());
+  const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounced(search);
+  const [slipBusyId, setSlipBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     setSelected([]);
+    setSearch('');
   }, [month]);
 
   useEffect(() => {
@@ -137,11 +153,17 @@ function AdminPayrollPage() {
   }, [month, refreshKey]);
 
   const selectionKey = useMemo(() => [...selected].sort().join(','), [selected]);
+  const pendingLocationIds = useMemo(() => (locationsData?.organizations ?? [])
+    .flatMap((organization) => organization.locations)
+    .filter(isSelectable)
+    .map((location) => location.locationId), [locationsData]);
+  const previewLocationIds = selected.length > 0 ? selected : (debouncedSearch.trim() ? pendingLocationIds : []);
+  const previewKey = useMemo(() => [...previewLocationIds].sort().join(','), [previewLocationIds]);
 
   useEffect(() => {
     setPage(1);
     setSelectedEmployees(new Set());
-  }, [selectionKey, month]);
+  }, [selectionKey, month, debouncedSearch]);
 
   const selection: PayrollSelection = {
     selectedIds: selectedEmployees,
@@ -163,7 +185,7 @@ function AdminPayrollPage() {
   const choosing = employeeScope === 'selected';
 
   useEffect(() => {
-    if (!/^\d{4}-\d{2}$/.test(month) || !selectionKey) {
+    if (!/^\d{4}-\d{2}$/.test(month) || !previewKey) {
       setPayroll(null);
       setLoadError('');
       setIsLoading(false);
@@ -172,7 +194,13 @@ function AdminPayrollPage() {
     const controller = new AbortController();
     setIsLoading(true);
     setLoadError('');
-    void getLocationsPayroll({ month, locationIds: selectionKey.split(','), page, limit: PAYROLL_PAGE_SIZE }, controller.signal)
+    void getLocationsPayroll({
+      month,
+      locationIds: previewKey.split(','),
+      search: debouncedSearch.trim() || undefined,
+      page,
+      limit: PAYROLL_PAGE_SIZE,
+    }, controller.signal)
       .then((result) => {
         setPayroll(result);
         if (result.pagination && result.pagination.page !== page) setPage(result.pagination.page);
@@ -186,19 +214,47 @@ function AdminPayrollPage() {
         if (!controller.signal.aborted) setIsLoading(false);
       });
     return () => controller.abort();
-  }, [month, page, selectionKey]);
+  }, [debouncedSearch, month, page, previewKey]);
 
   const canExport = selected.length > 0 && Boolean(payroll) && (payroll?.summary.employees ?? 0) > 0 && !isLoading && !exporting
     && (!choosing || selectedEmployees.size > 0);
 
+  async function downloadSlip(line: PayrollLine) {
+    const locationIds = line.locationId ? [line.locationId] : selected;
+    if (locationIds.length === 0) return;
+    setSlipBusyId(line.employeeId);
+    try {
+      const result = await getLocationsPayroll({
+        month,
+        locationIds,
+        employeeIds: [line.employeeId],
+      });
+      if (result.lines.length === 0) throw new Error('No payroll line for this employee.');
+      await downloadSalarySlipsPdf(result.lines, result.fromDate, result.toDate);
+    } catch (error) {
+      toast({ title: errorMessage(error, 'Unable to download the salary slip.'), status: 'error', position: 'top' });
+    } finally {
+      setSlipBusyId(null);
+    }
+  }
+
   async function runExport(kind: ExportKind) {
     setExporting(kind);
     try {
+      let employeeIds = choosing ? [...selectedEmployees] : undefined;
+      if (!choosing && debouncedSearch.trim()) {
+        const matches = await getLocationsPayroll({
+          month,
+          locationIds: selected,
+          search: debouncedSearch.trim(),
+        });
+        employeeIds = matches.lines.map((line) => line.employeeId);
+      }
       const result = await createPayrollRun({
         month,
         locationIds: selected,
         format: kind,
-        ...(choosing ? { employeeIds: [...selectedEmployees] } : {}),
+        ...(employeeIds ? { employeeIds } : {}),
       });
       setSelected([]);
       setRefreshKey((key) => key + 1);
@@ -251,7 +307,7 @@ function AdminPayrollPage() {
         description="Pick locations from any organizations, then download salary slips, Excel or print. Exported locations are marked as printed for the month, so only pending ones are left to do."
       />
 
-      {selected.length > 0 ? <PayrollSummary payroll={payroll} /> : null}
+      {selected.length > 0 || debouncedSearch.trim() ? <PayrollSummary payroll={payroll} /> : null}
 
       <ContentCard
         icon={<MapPinIcon boxSize={5} />}
@@ -312,24 +368,37 @@ function AdminPayrollPage() {
             noPadding
             icon={<PeopleIcon boxSize={5} />}
             title="Payroll results"
-          subtitle={selected.length === 0
-            ? 'Select locations above to see their payroll'
+          subtitle={previewLocationIds.length === 0
+            ? 'Select locations above, or search an employee to download one salary slip'
             : !payroll ? 'Loading…'
-              : choosing
-                ? `${payroll.periodLabel} · ${selectedEmployees.size} of ${payroll.summary.employees} employees chosen · locations stay pending unless everyone is chosen`
-                : `${payroll.periodLabel} · all ${payroll.summary.employees} employees · exporting marks the selected locations as printed`}
-          toolbar={selected.length > 0 ? (
-            <FilterBar variant="inset">
-              <FilterField label="Employees" flex={{ base: '1 1 100%', md: '0 0 300px' }}>
-                <ScopeToggle
-                  scope={employeeScope}
-                  onChange={(scope) => {
-                    setEmployeeScope(scope);
-                    setSelectedEmployees(new Set());
-                  }}
-                />
+              : selected.length === 0
+                ? `${payroll.periodLabel} · ${payroll.summary.employees} match${payroll.summary.employees === 1 ? '' : 'es'} · download one slip without marking the location printed`
+                : choosing
+                  ? `${payroll.periodLabel} · ${selectedEmployees.size} of ${payroll.summary.employees} employees chosen · locations stay pending unless everyone is chosen`
+                  : debouncedSearch.trim()
+                    ? `${payroll.periodLabel} · ${payroll.summary.employees} matching employee${payroll.summary.employees === 1 ? '' : 's'} · exporting these keeps the locations pending unless everyone is included`
+                    : `${payroll.periodLabel} · all ${payroll.summary.employees} employees · exporting marks the selected locations as printed`}
+          toolbar={(
+            <FilterBar
+              variant="inset"
+              canClear={Boolean(search)}
+              onClear={() => setSearch('')}
+            >
+              <FilterField label="Search employee" flex={{ base: '1 1 100%', md: '1 1 240px' }}>
+                <SearchInput value={search} onChange={setSearch} placeholder="Name, designation, location..." label="Search payroll employees" />
               </FilterField>
-              {choosing ? (
+              {selected.length > 0 ? (
+                <FilterField label="Employees" flex={{ base: '1 1 100%', md: '0 0 300px' }}>
+                  <ScopeToggle
+                    scope={employeeScope}
+                    onChange={(scope) => {
+                      setEmployeeScope(scope);
+                      setSelectedEmployees(new Set());
+                    }}
+                  />
+                </FilterField>
+              ) : null}
+              {selected.length > 0 && choosing ? (
                 <HStack spacing={2} alignSelf="flex-end" h="40px">
                   <Box px={3} py={1} borderRadius="full" bg={selectedEmployees.size ? 'brand.500' : 'slate.100'} color={selectedEmployees.size ? 'white' : 'slate.500'} fontSize="xs" fontWeight="700">
                     {selectedEmployees.size} selected
@@ -341,7 +410,7 @@ function AdminPayrollPage() {
                 </HStack>
               ) : null}
             </FilterBar>
-          ) : undefined}
+          )}
             actions={(
               <>
               <ActionButton size="sm" leftIcon={<DownloadIcon />} isDisabled={!canExport} isLoading={exporting === 'pdf'} onClick={() => void runExport('pdf')}>
@@ -358,15 +427,21 @@ function AdminPayrollPage() {
           >
           {loadError ? <Alert status="error" borderRadius="md" m={4} w="auto">{loadError}</Alert> : null}
             <PayrollTable
-            payroll={selected.length > 0 ? payroll : null}
+            payroll={previewLocationIds.length > 0 ? payroll : null}
             pageSize={PAYROLL_PAGE_SIZE}
             onPageChange={setPage}
             isLoading={isLoading}
-            selection={choosing ? selection : undefined}
-            emptyTitle={selected.length === 0 ? 'Select locations to run payroll' : 'No payroll lines'}
-            emptyDescription={selected.length === 0
-              ? 'Tick pending locations above. You can mix locations from different organizations in one run.'
-              : 'None of the employees at these locations have attendance this month.'}
+            selection={choosing && selected.length > 0 ? selection : undefined}
+            onDownloadSlip={(line) => void downloadSlip(line)}
+            slipBusyId={slipBusyId}
+            emptyTitle={previewLocationIds.length === 0
+              ? 'Select locations or search an employee'
+              : debouncedSearch.trim() ? 'No matching employee' : 'No payroll lines'}
+            emptyDescription={previewLocationIds.length === 0
+              ? 'Tick pending locations above to run payroll, or search a name to download that employee’s salary slip.'
+              : debouncedSearch.trim()
+                ? 'No employee on this payroll matches that search.'
+                : 'None of the employees at these locations have attendance this month.'}
           />
         </ContentCard>
       )}

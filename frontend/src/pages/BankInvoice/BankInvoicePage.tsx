@@ -71,50 +71,70 @@ function useDebounced<T>(value: T, delay = 300) {
 
 const missing = <Text as="span" color="orange.500" fontWeight="600">Missing</Text>;
 
-const columns: DataTableColumn<BankPaymentRow>[] = [
-	{ key: 'serial', header: '#', width: '48px', render: (row) => <Text color="slate.500" fontWeight="600">{row.serial}</Text> },
-	{
-		key: 'employee',
-		header: 'Employee',
-		render: (row) => (
-			<EntityCell
-				name={row.employeeName}
-				subtitle={[row.locationName || row.organizationName, `${row.workingDays} days`].filter(Boolean).join(' · ')}
-				minW="200px"
-			/>
-		),
-	},
-	{
-		key: 'account',
-		header: 'Account number',
-		render: (row) => (row.accountNumber
-			? <Text fontFamily="mono" fontSize="sm" color="slate.800" whiteSpace="nowrap">{row.accountNumber}</Text>
-			: missing),
-	},
-	{
-		key: 'ifsc',
-		header: 'IFSC',
-		hideBelow: 'md',
-		render: (row) => (row.ifsc ? <Text fontFamily="mono" fontSize="sm" color="slate.700">{row.ifsc}</Text> : missing),
-	},
-	{
-		key: 'bank',
-		header: 'Bank',
-		hideBelow: 'lg',
-		render: (row) => (row.bankName ? (
-			<Box>
-				<Text color="slate.800" fontWeight="500" textTransform="uppercase" noOfLines={1}>{row.bankName}</Text>
-				{row.bankBranch ? <Text fontSize="xs" color="slate.500" noOfLines={1}>{row.bankBranch}</Text> : null}
-			</Box>
-		) : missing),
-	},
-	{
-		key: 'amount',
-		header: 'Gross payment',
-		align: 'right',
-		render: (row) => <Text fontWeight="800" color="slate.900" whiteSpace="nowrap">{formatAmount(row.amount)}</Text>,
-	},
-];
+function paymentColumns(onDownload: (row: BankPaymentRow) => void, busyId: string | null): DataTableColumn<BankPaymentRow>[] {
+	return [
+		{ key: 'serial', header: '#', width: '48px', render: (row) => <Text color="slate.500" fontWeight="600">{row.serial}</Text> },
+		{
+			key: 'employee',
+			header: 'Employee',
+			render: (row) => (
+				<EntityCell
+					name={row.employeeName}
+					subtitle={[row.designation, row.locationName || row.organizationName, `${row.workingDays} days`].filter(Boolean).join(' · ')}
+					minW="200px"
+				/>
+			),
+		},
+		{
+			key: 'account',
+			header: 'Account number',
+			render: (row) => (row.accountNumber
+				? <Text fontFamily="mono" fontSize="sm" color="slate.800" whiteSpace="nowrap">{row.accountNumber}</Text>
+				: missing),
+		},
+		{
+			key: 'ifsc',
+			header: 'IFSC',
+			hideBelow: 'md',
+			render: (row) => (row.ifsc ? <Text fontFamily="mono" fontSize="sm" color="slate.700">{row.ifsc}</Text> : missing),
+		},
+		{
+			key: 'bank',
+			header: 'Bank',
+			hideBelow: 'lg',
+			render: (row) => (row.bankName ? (
+				<Box>
+					<Text color="slate.800" fontWeight="500" textTransform="uppercase" noOfLines={1}>{row.bankName}</Text>
+					{row.bankBranch ? <Text fontSize="xs" color="slate.500" noOfLines={1}>{row.bankBranch}</Text> : null}
+				</Box>
+			) : missing),
+		},
+		{
+			key: 'amount',
+			header: 'Gross payment',
+			align: 'right',
+			render: (row) => <Text fontWeight="800" color="slate.900" whiteSpace="nowrap">{formatAmount(row.amount)}</Text>,
+		},
+		{
+			key: 'invoice',
+			header: 'Invoice',
+			align: 'right',
+			width: '120px',
+			render: (row) => (
+				<ActionButton
+					size="xs"
+					tone="neutral"
+					leftIcon={<DownloadIcon />}
+					isLoading={busyId === row.employeeId}
+					isDisabled={Boolean(busyId) && busyId !== row.employeeId}
+					onClick={() => onDownload(row)}
+				>
+					Invoice
+				</ActionButton>
+			),
+		},
+	];
+}
 
 type ExportKind = 'pdf' | 'excel' | 'print';
 
@@ -147,6 +167,7 @@ function BankInvoicePage() {
 	const [skipMissing, setSkipMissing] = useState(true);
 	const [exporting, setExporting] = useState<ExportKind | null>(null);
 	const [busyBatch, setBusyBatch] = useState<string | null>(null);
+	const [invoiceBusyId, setInvoiceBusyId] = useState<string | null>(null);
 	const [showHistory, setShowHistory] = useState(false);
 
 	useEffect(() => {
@@ -195,9 +216,10 @@ function BankInvoicePage() {
 		if (locationsData && !referenceEdited) setReferenceNumber(locationsData.nextReference);
 	}, [locationsData, referenceEdited]);
 
+	const searching = Boolean(debouncedSearch.trim());
 	const query = useMemo<BankPaymentsParams>(() => ({
 		month,
-		locationIds: [...selected].sort(),
+		locationIds: selected.length > 0 ? [...selected].sort() : undefined,
 		search: debouncedSearch.trim() || undefined,
 	}), [debouncedSearch, month, selected]);
 
@@ -206,7 +228,7 @@ function BankInvoicePage() {
 	}, [query]);
 
 	useEffect(() => {
-		if (!/^\d{4}-\d{2}$/.test(month) || selected.length === 0) {
+		if (!/^\d{4}-\d{2}$/.test(month) || (selected.length === 0 && !searching)) {
 			setData(null);
 			setLoadError('');
 			setIsLoading(false);
@@ -229,7 +251,7 @@ function BankInvoicePage() {
 				if (!controller.signal.aborted) setIsLoading(false);
 			});
 		return () => controller.abort();
-	}, [month, page, query, selected.length]);
+	}, [month, page, query, searching, selected.length]);
 
 	const summary = data?.summary;
 	const payable = summary ? (skipMissing ? summary.employees - summary.missingBankDetails : summary.employees) : 0;
@@ -237,6 +259,41 @@ function BankInvoicePage() {
 	const reference = referencePrefix ? `${referencePrefix} ${referenceNumber.trim() || '01'}` : '';
 	const canExport = selected.length > 0 && Boolean(data) && !debouncedSearch.trim() && payable > 0 && !isLoading && !exporting && Boolean(letterDate);
 	const printedCount = batches.filter((batch) => batch.status === 'printed').length;
+	const columns = useMemo(() => paymentColumns((row) => void downloadInvoice(row), invoiceBusyId), [invoiceBusyId, letterDate, reference, chequeNumber, skipMissing, month]);
+
+	async function downloadInvoice(row: BankPaymentRow) {
+		if (!letterDate) {
+			toast({ title: 'Enter a letter date.', status: 'error', position: 'top' });
+			return;
+		}
+		if (skipMissing && row.missingBankDetails) {
+			toast({ title: 'This employee has no complete bank details.', description: 'Add account number, IFSC and bank name, or turn off “Leave them off the letter”.', status: 'error', position: 'top' });
+			return;
+		}
+		setInvoiceBusyId(row.employeeId);
+		try {
+			const result = await getBankPayments({
+				month,
+				locationIds: [row.locationId],
+				employeeIds: [row.employeeId],
+			});
+			const rows = (skipMissing ? result.rows.filter((item) => !item.missingBankDetails) : result.rows)
+				.map((item, index) => ({ ...item, serial: index + 1 }));
+			if (rows.length === 0) throw new Error('No bank payment for this employee.');
+			await exportBankLetterPdf({
+				letter: result.letter,
+				reference,
+				date: letterDate,
+				chequeNumber: chequeNumber.trim(),
+				rows,
+				month: result.month,
+			});
+		} catch (error) {
+			toast({ title: errorMessage(error, 'Unable to download this bank invoice.'), status: 'error', position: 'top' });
+		} finally {
+			setInvoiceBusyId(null);
+		}
+	}
 
 	async function runExport(kind: ExportKind) {
 		setExporting(kind);
@@ -317,8 +374,8 @@ function BankInvoicePage() {
 				items={[
 					{ label: 'Pending locations', value: locationsData ? locationsData.summary.pending : null, helper: 'With payments, not printed yet', color: 'orange.500', icon: <MapPinIcon boxSize={5} />, art: <HourglassArt /> },
 					{ label: 'Printed letters', value: batchesLoading ? null : printedCount, helper: locationsData ? `${locationsData.summary.printed} locations covered` : 'This month', color: 'blue.500', icon: <CheckCircleIcon />, art: <CalendarArt /> },
-					{ label: 'Selected employees', value: summary ? summary.employees : selected.length === 0 ? 0 : null, helper: `${selected.length} location${selected.length === 1 ? '' : 's'} selected`, color: 'brand.500', icon: <PeopleIcon boxSize={5} />, art: <PeopleArt palette="brand" /> },
-					{ label: 'Selected amount', value: summary ? formatAmount(summary.total) : selected.length === 0 ? formatAmount(0) : null, helper: locationsData ? locationsData.periodLabel : 'Net payable', color: 'green.500', icon: <WalletIcon boxSize={5} />, art: <WalletArt /> },
+					{ label: searching && selected.length === 0 ? 'Matching employees' : 'Selected employees', value: summary ? summary.employees : selected.length === 0 && !searching ? 0 : null, helper: selected.length === 0 && searching ? 'Search result' : `${selected.length} location${selected.length === 1 ? '' : 's'} selected`, color: 'brand.500', icon: <PeopleIcon boxSize={5} />, art: <PeopleArt palette="brand" /> },
+					{ label: searching && selected.length === 0 ? 'Matching amount' : 'Selected amount', value: summary ? formatAmount(summary.total) : selected.length === 0 && !searching ? formatAmount(0) : null, helper: locationsData ? locationsData.periodLabel : 'Net payable', color: 'green.500', icon: <WalletIcon boxSize={5} />, art: <WalletArt /> },
 				]}
 			/>
 
@@ -432,10 +489,12 @@ function BankInvoicePage() {
 				noPadding
 				icon={<WalletIcon boxSize={5} />}
 				title="Payment list"
-				subtitle={selected.length === 0
-					? 'Select locations above to prepare a letter'
-					: debouncedSearch.trim()
-						? 'Clear the search to print — the letter always includes every employee of the selected locations'
+				subtitle={selected.length === 0 && !searching
+					? 'Select locations above, or search an employee to download one bank invoice'
+					: searching
+						? selected.length === 0
+							? `${data?.periodLabel ?? 'This month'} · ${summary?.employees ?? 0} match${summary?.employees === 1 ? '' : 'es'} · download one invoice without marking the location printed`
+							: 'Download one invoice from a row, or clear the search to print every employee of the selected locations'
 						: data ? `${data.periodLabel} · ${payable} of ${summary?.employees ?? 0} employees go on the letter · printing marks the selected locations as printed` : 'Loading…'}
 				actions={(
 					<>
@@ -457,7 +516,7 @@ function BankInvoicePage() {
 						onClear={() => setSearch('')}
 					>
 						<FilterField label="Search" flex={{ base: '1 1 100%', md: '1 1 200px' }}>
-							<SearchInput value={search} onChange={setSearch} placeholder="Name, account, IFSC, bank..." label="Search bank payments" />
+							<SearchInput value={search} onChange={setSearch} placeholder="Name, designation, account, IFSC, bank..." label="Search bank payments" />
 						</FilterField>
 					</FilterBar>
 				)}
@@ -478,10 +537,14 @@ function BankInvoicePage() {
 					size="sm"
 					isLoading={isLoading}
 					error={loadError}
-					emptyTitle={selected.length === 0 ? 'Select locations to prepare a letter' : 'No payments for these locations'}
-					emptyDescription={selected.length === 0
-						? 'Tick pending locations above. You can mix locations from different organizations on one letter.'
-						: 'Only employees on a location wage register with present days are listed.'}
+					emptyTitle={selected.length === 0 && !searching
+						? 'Select locations or search an employee'
+						: searching ? 'No matching employee' : 'No payments for these locations'}
+					emptyDescription={selected.length === 0 && !searching
+						? 'Tick pending locations above, or search a name to download that employee’s bank invoice.'
+						: searching
+							? 'No employee with a bank payment this month matches that search.'
+							: 'Only employees on a location wage register with present days are listed.'}
 					summary={summary && summary.employees > 0 ? {
 						employee: <Text>Total{data?.pagination && data.pagination.totalPages > 1 ? ' (all pages)' : ''}</Text>,
 						amount: <Text color="green.600" fontWeight="800" whiteSpace="nowrap">{formatAmount(summary.total)}</Text>,

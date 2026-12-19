@@ -1714,7 +1714,14 @@ test('bank payments list wage register employees with their column N amount and 
     settingsFindOne: DocumentSettings.findOne,
   };
   const organizationId = '507f1f77bcf86cd799439011';
-  const location = { _id: '507f1f77bcf86cd799439099', organizationId, workName: 'AMC Horticulture Work', designation: 'mali' };
+  const location = {
+    _id: '507f1f77bcf86cd799439099',
+    organizationId,
+    workName: 'AMC Horticulture Work',
+    designation: 'mali, helper',
+    designations: ['mali', 'helper'],
+    posts: [{ workName: 'AMC Horticulture Work', designations: ['mali', 'helper'] }],
+  };
   const employees = [
     { _id: '507f1f77bcf86cd799439021', organizationId, locationId: location._id, designation: 'mali', name: 'Nehpal Singh', email: 'n@example.com', dailySalary: 781, epfoApplicable: true, esicApplicable: true, bankName: 'UCO BANK', bankAccountNumber: '03770110094938', bankRoutingCode: 'UCBA0000377' },
     { _id: '507f1f77bcf86cd799439022', organizationId, locationId: location._id, designation: 'mali', name: 'Pawan Kumar', email: 'p@example.com', dailySalary: 650, bankName: '', bankAccountNumber: '', bankRoutingCode: '' },
@@ -1728,7 +1735,19 @@ test('bank payments list wage register employees with their column N amount and 
   Attendance.find = () => ({ lean: async () => attendance });
   User.find = () => ({ select: () => ({ lean: async () => [{ _id: organizationId, organizationName: 'Powergrid' }] }) });
   User.findOne = async () => ({ id: organizationId });
-  Location.find = () => ({ lean: async () => [location] });
+  Location.find = () => ({
+    select: (fields) => ({
+      lean: async () => {
+        const allowed = new Set(String(fields).split(/\s+/).filter(Boolean));
+        const picked = {};
+        for (const key of allowed) {
+          if (key in location) picked[key] = location[key];
+        }
+        return [picked];
+      },
+    }),
+    lean: async () => [location],
+  });
   Location.findOne = async () => location;
   DocumentSettings.findOne = () => ({ lean: async () => null });
 
@@ -1755,6 +1774,10 @@ test('bank payments list wage register employees with their column N amount and 
     const searched = await calculateBankPayments({ id: 'admin', role: 'admin' }, { month: '2026-09', search: 'ucba', page: '1', limit: '10' });
     assert.deepEqual(searched.rows.map((row) => row.employeeName), ['Nehpal Singh']);
     assert.deepEqual(searched.pagination, { page: 1, limit: 10, total: 1, totalPages: 1 });
+    const oneEmployee = await calculateBankPayments({ id: 'admin', role: 'admin' }, { month: '2026-09', employeeIds: employees[0]._id });
+    assert.deepEqual(oneEmployee.rows.map((row) => row.employeeName), ['Nehpal Singh']);
+    assert.equal(oneEmployee.summary.employees, 1);
+    assert.equal(oneEmployee.summary.total, 19408);
   } finally {
     Employee.find = originals.employeeFind;
     Attendance.find = originals.attendanceFind;

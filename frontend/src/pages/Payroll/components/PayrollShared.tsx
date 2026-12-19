@@ -1,7 +1,8 @@
-import { CalendarIcon, CheckCircleIcon } from '@chakra-ui/icons';
+import { CalendarIcon, CheckCircleIcon, DownloadIcon } from '@chakra-ui/icons';
 import { Box, Button, Checkbox, HStack, Text, Tooltip } from '@chakra-ui/react';
 import type { ReactNode } from 'react';
 import {
+	ActionButton,
 	DataTable,
 	EntityCell,
 	FilterField,
@@ -314,11 +315,38 @@ type PayrollTableProps = {
 	emptyTitle?: string;
 	emptyDescription?: string;
 	selection?: PayrollSelection;
+	onDownloadSlip?: (line: PayrollLine) => void;
+	slipBusyId?: string | null;
 };
 
-export function PayrollTable({ payroll, pageSize, onPageChange, isLoading, error, emptyTitle = 'No payroll lines', emptyDescription, selection }: PayrollTableProps) {
+function slipColumn(onDownloadSlip: (line: PayrollLine) => void, slipBusyId?: string | null): DataTableColumn<PayrollLine> {
+	return {
+		key: 'slip',
+		header: 'Salary slip',
+		align: 'right',
+		width: '120px',
+		render: (line) => (
+			<ActionButton
+				size="xs"
+				tone="neutral"
+				leftIcon={<DownloadIcon />}
+				isLoading={slipBusyId === line.employeeId}
+				isDisabled={Boolean(slipBusyId) && slipBusyId !== line.employeeId}
+				onClick={() => onDownloadSlip(line)}
+			>
+				Slip
+			</ActionButton>
+		),
+	};
+}
+
+export function PayrollTable({ payroll, pageSize, onPageChange, isLoading, error, emptyTitle = 'No payroll lines', emptyDescription, selection, onDownloadSlip, slipBusyId }: PayrollTableProps) {
 	const pagination = payroll?.pagination;
-	const columns = selection ? [selectionColumn(payroll?.lines ?? [], selection), ...payrollColumns] : payrollColumns;
+	const columns = [
+		...(selection ? [selectionColumn(payroll?.lines ?? [], selection)] : []),
+		...payrollColumns,
+		...(onDownloadSlip ? [slipColumn(onDownloadSlip, slipBusyId)] : []),
+	];
 
 	return (
 		<DataTable
