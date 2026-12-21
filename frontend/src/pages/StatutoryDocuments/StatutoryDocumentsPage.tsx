@@ -183,8 +183,8 @@ const DOC_CONFIGS: DocConfig[] = [
 		key: 'esic_transaction_details',
 		title: 'ESIC Transaction Details',
 		shortTitle: 'ESIC Txn',
-		description: 'Monthly ESIC transaction details — same PDF for every location.',
-		matchHint: 'Global · included in all location Get all documents',
+		description: 'Monthly ESIC transaction details. Get all documents attaches the file whose employer code matches the location ESIC.',
+		matchHint: 'Either slot · matched by ESIC employer code',
 		icon: <FileIcon boxSize={4} />,
 		isGlobal: true,
 	},
@@ -192,8 +192,8 @@ const DOC_CONFIGS: DocConfig[] = [
 		key: 'esic_transaction_details_2',
 		title: 'ESIC Transaction Details 2',
 		shortTitle: 'ESIC Txn 2',
-		description: 'Second monthly ESIC transaction details PDF — same for every location.',
-		matchHint: 'Global · included in all location Get all documents',
+		description: 'Second monthly ESIC transaction upload. Slot order does not matter — the employer code is matched.',
+		matchHint: 'Either slot · matched by ESIC employer code',
 		icon: <FileIcon boxSize={4} />,
 		isGlobal: true,
 	},
@@ -791,11 +791,14 @@ function DocTypeSection({
 				{config.isGlobal ? (
 					<Box px={{ base: 4, md: 5 }} py={4} borderTop="1px solid" borderColor="slate.100" bg="slate.50">
 						<Text fontSize="sm" fontWeight="700" color="slate.900">
-							Global for every location
+							{config.key === 'esic_transaction_details' || config.key === 'esic_transaction_details_2'
+								? 'Matched by ESIC employer code'
+								: 'Global for every location'}
 						</Text>
 						<Text mt={1} fontSize="sm" color="slate.600">
-							This receipt is not split by employees. When any location downloads or prints Get all documents,
-							the same monthly PDF is included in the pack.
+							{config.key === 'esic_transaction_details' || config.key === 'esic_transaction_details_2'
+								? 'Upload either transaction receipt in either slot. Get all documents checks both slots and attaches only the file whose employer code matches that location ESIC.'
+								: 'This receipt is not split by employees. When any location downloads or prints Get all documents, the same monthly PDF is included in the pack.'}
 						</Text>
 					</Box>
 				) : config.key !== 'bank_statement' && config.key !== 'epf_ecr' && config.key !== 'esic' ? (

@@ -28,7 +28,7 @@ const { loadMupdf, openPdfDocument, renderPdfPageImage } = require('../utils/pdf
 const { contentTypeForUpload, isPdfUpload } = require('../utils/statutoryUploadTypes');
 
 const DOC_TYPES = LocationStatutoryDocument.DOC_TYPES;
-/** Uploaded once per month and attached to every location's Get all documents pack. */
+/** Uploaded once per month. Receipts, challans, and extras attach to every location pack. */
 const GLOBAL_DOC_TYPES = [
 	'payment_confirmation_receipt',
 	'pf_provisional_challan',
@@ -36,6 +36,12 @@ const GLOBAL_DOC_TYPES = [
 	'esic_transaction_details_2',
 	'extra_documents',
 ];
+/** Either slot may hold either employer. Get all documents attaches only the ESIC employer-code match. */
+const ESIC_TRANSACTION_DOC_TYPES = [
+	'esic_transaction_details',
+	'esic_transaction_details_2',
+];
+const esicEmployerTextCache = new Map();
 /**
  * These types may have many source PDFs in one month.
  * Always rematch every stored source for THAT month together and rebuild —
@@ -324,7 +330,52 @@ function parseEsicMemberRows(pageText) {
     match = paidRe.exec(compact);
   }
 
+  // Last row on a contribution page often ends at the IP, with wages printed before the name.
+  recoverTrailingEsicRows(compact, seenIp, pushRow);
+
   return rows;
+}
+
+/** Recover a contribution row whose IP is the last token on the page. */
+function recoverTrailingEsicRows(compact, seenIp, pushRow) {
+  const ipRe = /\b\d{10}\b/g;
+  let match = ipRe.exec(compact);
+  let previousEnd = 0;
+  while (match) {
+    const ip = match[0];
+    const segmentStart = previousEnd;
+    previousEnd = match.index + ip.length;
+    if (!seenIp.has(ip)) {
+      const before = compact.slice(segmentStart, match.index).trim();
+      const head = before.match(/([A-Z][A-Z .']{2,60})\s+(\d{1,3})$/);
+      if (head) {
+        const pdfName = head[1].trim();
+        const serial = head[2];
+        const lead = before.slice(0, Math.max(0, before.length - head[0].length)).trim();
+        const after = compact.slice(previousEnd, previousEnd + 48);
+        const context = `${lead} ${after}`;
+        if (/Left Service/i.test(context)) {
+          pushRow({ pdfName, serial, ip, status: 'left_service', wages: 0 });
+        } else if (/On Leave/i.test(context)) {
+          pushRow({ pdfName, serial, ip, status: 'on_leave', wages: 0 });
+        } else {
+          const wagesBefore = lead.match(/([0-9]+(?:\.[0-9]+)?)\s+(\d{1,3})$/);
+          const wagesAfter = after.match(/^\s*([0-9.]+)\s+-\s+-\s+([0-9.]+)/);
+          const wages = wagesAfter
+            ? Number(wagesAfter[2]) || 0
+            : (wagesBefore ? Number(wagesBefore[1]) || 0 : 0);
+          pushRow({
+            pdfName,
+            serial,
+            ip,
+            status: wages > 0 ? 'paid' : 'zero_wages',
+            wages,
+          });
+        }
+      }
+    }
+    match = ipRe.exec(compact);
+  }
 }
 
 function isActivePaidEsicStatus(status) {
@@ -346,61 +397,25 @@ function employeeEsicMatches(employee, pdfIp, { minScore = 70 } = {}) {
 }
 
 /**
- * ESIC row cascade (IP required — never name-only across multiple employer PDFs):
- * 1) exact / last-10 profile ESIC vs PDF IP
- * 2) strong fuzzy IP (≥90)
- * 3) weaker IP (≥70) only when PDF name also matches that employee
+ * ESIC rows match only on the employee IP / ESIC number.
+ * Common names and near-miss digits must not pull another location's row into the pack.
  */
 function resolveEsicRowEmployee(row, indexes) {
-  const pool = indexes.employees || [];
-  const pdfName = row?.pdfName || '';
   const pdfIp = digitsOnly(row?.ip);
   if (!pdfIp || pdfIp.length < 10) return null;
 
-  const nameMatches = (employee) => (
-    Boolean(pdfName) && (
-      neftBeneficiaryMatchesEmployee(pdfName, employee)
-      || namesLooselyMatch(pdfName, employee.name)
-    )
-  );
-
-  const direct = indexes.esic.get(pdfIp) || indexes.esic.get(pdfIp.slice(-10));
+  const direct = indexes.esic.get(pdfIp) || (pdfIp.length >= 10 ? indexes.esic.get(pdfIp.slice(-10)) : null);
   if (direct) {
     return { employee: direct, keyType: 'esic_ip' };
   }
 
-  const scored = pool
-    .map((employee) => ({
-      employee,
-      score: esicNumberMatchScore(employee.esicNumber, pdfIp),
-    }))
-    .filter((entry) => entry.score >= 70)
-    .sort((a, b) => b.score - a.score);
-
-  const strong = scored.filter((entry) => entry.score >= 90);
-  if (strong.length === 1) {
-    return { employee: strong[0].employee, keyType: 'esic_ip' };
-  }
-  if (strong.length > 1) {
-    const named = strong.filter((entry) => nameMatches(entry.employee));
-    if (named.length === 1) {
-      return { employee: named[0].employee, keyType: 'esic_ip_name' };
-    }
-    const best = strong[0].score;
-    const top = strong.filter((entry) => entry.score >= best - 5);
-    if (top.length === 1) {
-      return { employee: top[0].employee, keyType: 'esic_ip' };
-    }
-    return null;
-  }
-
-  if (scored.length && pdfName) {
-    const named = scored.filter((entry) => nameMatches(entry.employee));
-    if (named.length === 1) {
-      return { employee: named[0].employee, keyType: 'esic_ip_name' };
-    }
-  }
-
+  const pool = indexes.employees || [];
+  const hits = pool.filter((employee) => {
+    const have = digitsOnly(employee.esicNumber);
+    if (!have) return false;
+    return have === pdfIp || (have.length >= 10 && have.slice(-10) === pdfIp.slice(-10));
+  });
+  if (hits.length === 1) return { employee: hits[0], keyType: 'esic_ip' };
   return null;
 }
 
@@ -1124,6 +1139,36 @@ function highlightRectsForBankRows(items, employees, pageWidth = 595, options = 
   );
 }
 
+/** ESIC yellow highlight: matched IP number only. Names repeat across locations. */
+function highlightRectsForEsic(items, employees, pageWidth = 595, extraKeys = []) {
+  const targets = new Set();
+  for (const employee of employees || []) {
+    const ip = digitsOnly(employee?.esicNumber);
+    if (ip.length >= 10) targets.add(ip.slice(-10));
+  }
+  for (const key of extraKeys || []) {
+    const ip = digitsOnly(key);
+    if (ip.length >= 10) targets.add(ip.slice(-10));
+  }
+  if (!targets.size || !items?.length) return [];
+
+  const rowMap = new Map();
+  for (const item of items) {
+    const key = Math.round(Number(item.y) || 0);
+    if (!rowMap.has(key)) rowMap.set(key, []);
+    rowMap.get(key).push(item);
+  }
+
+  const rects = [];
+  for (const rowItems of rowMap.values()) {
+    const rowDigits = digitsOnly(rowItems.map((item) => item.str).join(''));
+    const hit = [...targets].some((ip) => rowDigits.includes(ip));
+    if (!hit) continue;
+    rects.push(rowRectFromItems(rowItems, pageWidth));
+  }
+  return rects;
+}
+
 /** Normal (unrotated) pages — yellow bars on horizontal rows for this location's employees only. */
 function highlightRectsForHorizontalRows(items, employees, pageWidth = 595, extraKeys = []) {
   const terms = matchTermsForEmployees(employees, extraKeys);
@@ -1171,6 +1216,9 @@ function highlightRectsForEmployees(items, employees, pageWidth = 595, options =
       matchKeys: extraKeys,
       rotation,
     });
+  }
+  if (options.docType === 'esic') {
+    return highlightRectsForEsic(items, employees, pageWidth, extraKeys);
   }
   if (rotation === 90 || rotation === 270) {
     return highlightRectsForRotatedEcr(items, employees, extraKeys);
@@ -1824,6 +1872,282 @@ async function appendGlobalSourceToPdf(output, buffer, source = {}) {
   }
 
   return 0;
+}
+
+function normalizeOcrDigits(value) {
+  return String(value || '')
+    .toUpperCase()
+    .replace(/[OQD]/g, '0')
+    .replace(/[IL|]/g, '1')
+    .replace(/Z/g, '2')
+    .replace(/S/g, '5')
+    .replace(/G/g, '6')
+    .replace(/B/g, '8');
+}
+
+function hammingDistance(left, right) {
+  if (!left || !right || left.length !== right.length) return 99;
+  let distance = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) distance += 1;
+  }
+  return distance;
+}
+
+/** 17-digit ESIC employer codes. IP numbers are 10 digits and are ignored. */
+function extractEsicEmployerCodeCandidates(text) {
+  const normalized = normalizeOcrDigits(text);
+  const codes = new Set();
+  const labeled = /(?:EMPLOYER'?S?\s*CODE(?:\s*NO\.?)?|USER\s*LOGIN)\s*[:\-]?\s*(\d{17})/g;
+  let match = labeled.exec(normalized);
+  while (match) {
+    codes.add(match[1]);
+    match = labeled.exec(normalized);
+  }
+  const runs = normalized.match(/\d{15,20}/g) || [];
+  for (const run of runs) {
+    if (run.length === 17) codes.add(run);
+    if (run.length > 17) {
+      for (let index = 0; index <= run.length - 17; index += 1) {
+        codes.add(run.slice(index, index + 17));
+      }
+    }
+  }
+  return [...codes];
+}
+
+function extractEsicEmployerCodes(text) {
+  const labeled = extractEsicEmployerCodeCandidates(text);
+  const fromLabel = [];
+  const normalized = normalizeOcrDigits(text);
+  const labeledRe = /(?:EMPLOYER'?S?\s*CODE(?:\s*NO\.?)?|USER\s*LOGIN)\s*[:\-]?\s*(\d{17})/g;
+  let match = labeledRe.exec(normalized);
+  while (match) {
+    if (!fromLabel.includes(match[1])) fromLabel.push(match[1]);
+    match = labeledRe.exec(normalized);
+  }
+  return fromLabel.length ? fromLabel : labeled.filter((code) => code.length === 17);
+}
+
+function employerCodeMatchesLocation(candidate, locationCodes, knownCodes = []) {
+  if (!candidate || candidate.length !== 17) return '';
+  if (locationCodes.includes(candidate)) return candidate;
+  let best = '';
+  let bestDistance = 99;
+  for (const code of locationCodes) {
+    const distance = hammingDistance(candidate, code);
+    if (distance < bestDistance) {
+      best = code;
+      bestDistance = distance;
+    }
+  }
+  if (!best || bestDistance > 2) return '';
+  const closerOther = knownCodes.some((code) => code !== best && hammingDistance(candidate, code) < bestDistance);
+  return closerOther ? '' : best;
+}
+
+function matchedLocationEmployerCodes(text, locationCodes, knownCodes = []) {
+  const matched = new Set();
+  const normalized = normalizeOcrDigits(text);
+  const digits = normalized.replace(/\D/g, '');
+  for (const code of locationCodes) {
+    if (digits.includes(code) || normalized.includes(code)) matched.add(code);
+  }
+  for (const candidate of extractEsicEmployerCodeCandidates(text)) {
+    const hit = employerCodeMatchesLocation(candidate, locationCodes, knownCodes);
+    if (hit) matched.add(hit);
+  }
+  return [...matched];
+}
+
+async function prepareImageForEmployerOcr(buffer) {
+  const sharp = require('sharp');
+  return sharp(buffer)
+    .rotate()
+    .grayscale()
+    .normalize()
+    .resize({ width: 2000, withoutEnlargement: false })
+    .sharpen()
+    .png()
+    .toBuffer();
+}
+
+async function ocrEmployerText(buffer) {
+  const prepared = await prepareImageForEmployerOcr(buffer);
+  const { createWorker } = require('tesseract.js');
+  const worker = await createWorker('eng');
+  try {
+    const { data } = await worker.recognize(prepared);
+    return String(data?.text || '');
+  } finally {
+    await worker.terminate();
+  }
+}
+
+async function readEsicDocumentText(buffer, mimeType = '') {
+  if (!buffer?.length) return '';
+  const mime = String(mimeType || '').toLowerCase();
+  const pdf = looksLikePdfBuffer(buffer) || mime === 'application/pdf';
+  if (pdf) {
+    let text = '';
+    try {
+      const pages = await extractPageTexts(buffer);
+      text = pages.map((page) => pageTextOf(page)).join('\n');
+    } catch {
+      text = '';
+    }
+    if (extractEsicEmployerCodeCandidates(text).length) return text;
+    try {
+      const rendered = await renderPdfPageImage(buffer, 0, { scale: 2, format: 'png' });
+      if (rendered?.bytes?.length) return `${text}\n${await ocrEmployerText(rendered.bytes)}`;
+    } catch {
+      return text;
+    }
+    return text;
+  }
+  if (mime.startsWith('image/') || looksLikeJpegBuffer(buffer) || looksLikePngBuffer(buffer)) {
+    return ocrEmployerText(buffer);
+  }
+  return '';
+}
+
+async function cachedSourceEmployerText(source) {
+  const key = `${source._id}:${source.updatedAt ? new Date(source.updatedAt).getTime() : 0}`;
+  if (esicEmployerTextCache.has(key)) return esicEmployerTextCache.get(key);
+  const pending = (async () => {
+    const buffer = await resolveDocumentBuffer(source);
+    return readEsicDocumentText(buffer, source.mimeType || '');
+  })();
+  esicEmployerTextCache.set(key, pending);
+  try {
+    return await pending;
+  } catch (error) {
+    esicEmployerTextCache.delete(key);
+    throw error;
+  }
+}
+
+async function getLocationEsicEmployerCodes({ organizationId, locationId, month }) {
+  const document = await LocationStatutoryDocument.findOne({
+    organizationId,
+    locationId,
+    month,
+    docType: 'esic',
+    ...notExpiredFilter(),
+  }).select('+file cloudinaryPublicId cloudinaryUrl cloudinaryResourceType mimeType');
+  if (!document) return [];
+  const buffer = await resolveDocumentBuffer(document);
+  const text = await readEsicDocumentText(buffer, document.mimeType || 'application/pdf');
+  const labeled = extractEsicEmployerCodes(text);
+  return labeled.length ? labeled : extractEsicEmployerCodeCandidates(text).filter((code) => code.length === 17);
+}
+
+async function monthKnownEsicEmployerCodes(month) {
+  const sources = await StatutorySourceUpload.find({
+    month,
+    docType: 'esic',
+    ...notExpiredFilter(),
+  }).select('+file cloudinaryPublicId cloudinaryUrl cloudinaryResourceType mimeType updatedAt');
+  const codes = new Set();
+  for (const source of sources) {
+    try {
+      const text = await cachedSourceEmployerText(source);
+      for (const code of extractEsicEmployerCodes(text)) codes.add(code);
+    } catch (error) {
+      console.warn('Could not read ESIC employer code:', error.message || error);
+    }
+  }
+  return [...codes];
+}
+
+async function findMatchedEsicTransactionSources({ organizationId, locationId, month }) {
+  const locationCodes = await getLocationEsicEmployerCodes({ organizationId, locationId, month });
+  if (!locationCodes.length) {
+    return { locationCodes, knownCodes: [], sources: [], matchedCodes: [] };
+  }
+  const knownCodes = await monthKnownEsicEmployerCodes(month);
+  const sources = await StatutorySourceUpload.find({
+    month,
+    docType: { $in: ESIC_TRANSACTION_DOC_TYPES },
+    ...notExpiredFilter(),
+  }).select('+file cloudinaryPublicId cloudinaryUrl cloudinaryResourceType mimeType fileName updatedAt')
+    .sort({ createdAt: 1 });
+
+  const matched = [];
+  const matchedCodes = new Set();
+  const usedCodes = new Set();
+  for (const source of sources) {
+    let text = '';
+    try {
+      text = await cachedSourceEmployerText(source);
+    } catch (error) {
+      console.warn('Could not read ESIC transaction employer code:', error.message || error);
+      continue;
+    }
+    const hits = matchedLocationEmployerCodes(text, locationCodes, knownCodes.length ? knownCodes : locationCodes);
+    const fresh = hits.filter((code) => !usedCodes.has(code));
+    if (!fresh.length) continue;
+    for (const code of hits) {
+      matchedCodes.add(code);
+      usedCodes.add(code);
+    }
+    matched.push(source);
+  }
+  return {
+    locationCodes,
+    knownCodes,
+    sources: matched,
+    matchedCodes: [...matchedCodes],
+  };
+}
+
+async function getEsicTransactionMatchSummary({ organizationId, locationId, month }) {
+  if (!organizationId || !locationId || !month) {
+    return { ready: false, employerCodes: [], matchedCodes: [], matchedCount: 0 };
+  }
+  try {
+    const result = await findMatchedEsicTransactionSources({ organizationId, locationId, month });
+    return {
+      ready: result.sources.length > 0,
+      employerCodes: result.locationCodes,
+      matchedCodes: result.matchedCodes,
+      matchedCount: result.sources.length,
+    };
+  } catch (error) {
+    console.warn('ESIC transaction match skipped:', error.message || error);
+    return { ready: false, employerCodes: [], matchedCodes: [], matchedCount: 0 };
+  }
+}
+
+/** Attach only the ESIC transaction file(s) whose employer code matches this location. Both upload slots are checked. */
+async function getMatchedEsicTransactionDocumentFile({ organizationId, locationId, month }) {
+  const result = await findMatchedEsicTransactionSources({ organizationId, locationId, month });
+  if (!result.locationCodes.length) {
+    throw httpError(404, 'No ESIC statement found to match this location employer code.');
+  }
+  if (!result.sources.length) {
+    throw httpError(404, 'No ESIC transaction details match this location employer code.');
+  }
+
+  const output = await PDFDocument.create();
+  let added = 0;
+  for (const source of result.sources) {
+    try {
+      const buffer = await resolveDocumentBuffer(source);
+      added += await appendGlobalSourceToPdf(output, buffer, source);
+    } catch (error) {
+      console.warn('Could not include matched ESIC transaction file:', error.message || error);
+    }
+  }
+  if (!added) {
+    throw httpError(404, 'No readable ESIC transaction file matches this location employer code.');
+  }
+
+  return {
+    mimeType: 'application/pdf',
+    fileName: `esic-transaction-${month}.pdf`,
+    file: Buffer.from(await output.save({ useObjectStreams: true, updateFieldAppearances: false })),
+  };
 }
 
 /** Serve the shared month PDF for global doc types (same file for every location). */
@@ -2493,10 +2817,14 @@ async function listStatutoryDocuments({ month, docType, organizationId, location
     : [];
   const locationMap = new Map(locations.map((location) => [String(location._id), location]));
 
-  return {
+  const payload = {
     documents: rows.map((row) => mapLocationRow(row, locationMap)),
     sources: sources.map(mapSourceRow),
   };
+  if (month && organizationId && locationId) {
+    payload.esicTransactionMatch = await getEsicTransactionMatchSummary({ organizationId, locationId, month });
+  }
+  return payload;
 }
 
 const BANK_TX_PAGE_SIZE = 10;
@@ -2689,6 +3017,10 @@ async function resolveDocumentBuffer(document) {
 async function getStatutoryDocumentFile({ organizationId, locationId, month, docType }) {
   if (!DOC_TYPES.includes(docType)) {
     throw httpError(400, `Document type must be ${DOC_TYPE_LABEL}.`);
+  }
+
+  if (ESIC_TRANSACTION_DOC_TYPES.includes(docType)) {
+    return getMatchedEsicTransactionDocumentFile({ organizationId, locationId, month });
   }
 
   if (GLOBAL_DOC_TYPES.includes(docType)) {
@@ -2896,6 +3228,7 @@ async function reprocessStatutoryDocuments({ month, docType, password = '', uplo
 module.exports = {
   DOC_TYPES,
   GLOBAL_DOC_TYPES,
+  ESIC_TRANSACTION_DOC_TYPES,
   RETENTION_MONTHS,
   distributeStatutoryDocuments,
   reprocessStatutoryDocuments,
@@ -2919,6 +3252,7 @@ module.exports = {
   neftBeneficiaryMatchesEmployee,
   accountMatchScore,
   esicNumberMatchScore,
+  highlightRectsForEsic,
   employeeAccountMatches,
   employeeEsicMatches,
   loadMonthlyWageIndex,
@@ -2927,4 +3261,10 @@ module.exports = {
   extractPageTexts,
   loadSourcePdf,
   buildLocationPdf,
+  extractEsicEmployerCodes,
+  extractEsicEmployerCodeCandidates,
+  matchedLocationEmployerCodes,
+  getLocationEsicEmployerCodes,
+  getEsicTransactionMatchSummary,
+  getMatchedEsicTransactionDocumentFile,
 };

@@ -6,17 +6,16 @@ import type { DashboardSummary } from '../../../services/dashboardService';
 type NotMarkedTodayCardProps = {
 	employees: NonNullable<DashboardSummary['notMarkedToday']>;
 	total: number;
-	isSunday: boolean;
 	isLoading: boolean;
 };
 
-function NotMarkedTodayCard({ employees, total, isSunday, isLoading }: NotMarkedTodayCardProps) {
+function NotMarkedTodayCard({ employees, total, isLoading }: NotMarkedTodayCardProps) {
 	const remaining = total - employees.length;
 
 	return (
 		<ContentCard
 			title="Not marked today"
-			subtitle={isSunday ? 'Sunday is a weekly off' : `${total} active employee${total === 1 ? '' : 's'} without a mark`}
+			subtitle={`${total} active employee${total === 1 ? '' : 's'} without a mark`}
 			icon={<TimeIcon />}
 			h="100%"
 		>
@@ -29,8 +28,8 @@ function NotMarkedTodayCard({ employees, total, isSunday, isLoading }: NotMarked
 					<Flex w="44px" h="44px" align="center" justify="center" borderRadius="full" bg="green.50" color="green.500">
 						<CheckCircleIcon />
 					</Flex>
-					<Text fontSize="sm" fontWeight="600" color="slate.800">{isSunday ? 'Nothing to mark today' : 'Everyone is marked'}</Text>
-					<Text fontSize="xs" color="slate.500">{isSunday ? 'Attendance resumes on Monday.' : "Today's attendance is complete."}</Text>
+					<Text fontSize="sm" fontWeight="600" color="slate.800">Everyone is marked</Text>
+					<Text fontSize="xs" color="slate.500">Today's attendance is complete.</Text>
 				</Flex>
 			) : (
 				<Stack spacing={2}>

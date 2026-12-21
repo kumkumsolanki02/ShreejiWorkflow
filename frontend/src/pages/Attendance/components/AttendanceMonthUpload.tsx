@@ -72,7 +72,7 @@ type AttendanceMonthUploadProps = {
   locationId: string;
   onClose: () => void;
   onBusyChange: (busy: boolean) => void;
-  onSaved: (result: { saved: number; updated: number; skippedDuplicates: number; skippedInvalid: number; skippedBlocked?: number; skippedOverLimit?: number }) => void;
+  onSaved: (result: { saved: number; updated: number; skippedDuplicates: number; skippedInvalid: number; skippedBlocked?: number; skippedNotJoined?: number }) => void;
 };
 
 const PAGE_SIZE = 10;
@@ -274,7 +274,6 @@ function AttendanceMonthUpload({
   const sheetDays = useMemo(() => new Set(result?.sheetDays || []), [result]);
   const isBlankCell = (row: MonthRow, index: number) => (
     sheetDays.has(index + 1)
-    && !isSundayOf(month, index + 1)
     && !row.marks[index]
     && !row.details[index]
     && !row.existing[index]
@@ -351,7 +350,7 @@ function AttendanceMonthUpload({
 
   function setRowMarks(row: MonthRow, status: AttendanceStatus | null) {
     updateRow(row.key, {
-      marks: row.marks.map((mark, index) => (row.existing[index] || isSundayOf(month, index + 1) ? mark : status)),
+      marks: row.marks.map((mark, index) => (row.existing[index] ? mark : status)),
       overrides: row.existing.map((saved) => (saved && status && status !== saved ? status : null)),
     });
   }
@@ -571,9 +570,6 @@ function AttendanceMonthUpload({
                       </Select>
                     </Td>
                     {days.map((day) => {
-                      if (isSundayOf(month, day)) {
-                        return <Td key={day} px={0} bg="orange.50" title="Sunday · weekly off" />;
-                      }
                       const saved = row.existing[day - 1];
                       return saved ? renderSavedCell(row, day, saved) : renderNewCell(row, day);
                     })}
@@ -920,7 +916,7 @@ function AttendanceMonthUpload({
       <ConfirmDialog
         isOpen={confirmBlankAbsent}
         title="Treat blank cells as Absent?"
-        description={`${blankCount} blank ${blankCount === 1 ? 'cell' : 'cells'} on this register will be marked Absent for matched employees. Blank cells are normally left not marked; only do this if a blank means absent on this register. Sundays and days already saved are not changed.`}
+        description={`${blankCount} blank ${blankCount === 1 ? 'cell' : 'cells'} on this register will be marked Absent for matched employees. Blank cells are normally left not marked; only do this if a blank means absent on this register. Days already saved are not changed.`}
         confirmLabel="Mark blanks Absent"
         tone="primary"
         onClose={() => setConfirmBlankAbsent(false)}

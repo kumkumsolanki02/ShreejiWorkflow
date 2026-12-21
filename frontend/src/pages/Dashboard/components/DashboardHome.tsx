@@ -164,7 +164,7 @@ function DashboardHome({ user, role, onNavigate }: DashboardHomeProps) {
 			{ label: 'Active employees', value: totals?.activeEmployees ?? 0, color: 'brand.500', icon: <PeopleIcon boxSize={5} />, helper: `of ${totals?.employees ?? 0} records · ${totals?.activeLocations ?? 0} sites`, share: ratio(totals?.activeEmployees, totals?.employees), art: <PeopleArt />, tab: 'Employees' },
 			{ label: 'Present today', value: presentToday, color: 'green.500', icon: <CheckCircleIcon />, helper: today?.halfDay ? `incl. ${today.halfDay} half day` : 'Marked present', share: ratio(presentToday, todayTotal), art: <CheckArt />, tab: 'Attendance' },
 			{ label: 'Absent / leave', value: today ? today.absent + today.leave : 0, color: 'red.500', icon: <WarningIcon />, helper: `${today?.absent ?? 0} absent · ${today?.leave ?? 0} on leave`, share: ratio(today ? today.absent + today.leave : 0, todayTotal), art: <ShieldArt />, tab: 'Attendance' },
-			{ label: 'Not marked', value: today?.notMarked ?? 0, color: 'orange.400', icon: <TimeIcon />, helper: today?.isSunday ? 'Sunday — weekly off' : 'Waiting for a mark today', share: ratio(today?.notMarked, todayTotal), art: <HourglassArt />, tab: 'Attendance' },
+			{ label: 'Not marked', value: today?.notMarked ?? 0, color: 'orange.400', icon: <TimeIcon />, helper: 'Waiting for a mark today', share: ratio(today?.notMarked, todayTotal), art: <HourglassArt />, tab: 'Attendance' },
 		];
 
 	const quickActions = isAdmin
@@ -290,14 +290,12 @@ function DashboardHome({ user, role, onNavigate }: DashboardHomeProps) {
 				<Grid templateColumns={{ base: '1fr', lg: '2fr 1fr' }} gap={4}>
 					<LocationAttendanceCard
 						locations={summary?.locations || []}
-						isSunday={Boolean(today?.isSunday)}
 						isLoading={isLoading && !summary}
 						onOpenAttendance={() => onNavigate('Attendance')}
 					/>
 					<NotMarkedTodayCard
 						employees={summary?.notMarkedToday || []}
 						total={today?.notMarked ?? 0}
-						isSunday={Boolean(today?.isSunday)}
 						isLoading={isLoading && !summary}
 					/>
 				</Grid>

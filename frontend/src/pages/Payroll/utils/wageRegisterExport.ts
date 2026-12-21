@@ -195,15 +195,38 @@ function fileName(register: WageRegisterResponse, extension: string) {
 	return `wage-register-${site}-${register.month}.${extension}`;
 }
 
-export async function exportWageRegisterPdf(register: WageRegisterResponse, action: PdfAction = 'download') {
-	const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
-	const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+/** FORM XVII keeps the same columns and stamp; rows are packed so 13 employees share a page with the signature. */
+const WAGE_ROWS_PER_PAGE = 13;
+const WAGE_PAGE_MARGIN = 12;
+const WAGE_PAGE_BOTTOM = 8;
+const WAGE_SIGNATURE_WIDTH = 110;
+const WAGE_SIGNATURE_HEIGHT = 42;
+
+type SignatureLine = { text: string; bold?: boolean; fontSize?: number };
+type AutoTableFn = typeof import('jspdf-autotable').default;
+
+function wageSignatureLines(register: WageRegisterResponse): SignatureLine[] {
+	const { signatoryCompany, signatoryTitle } = register.header;
+	return [
+		...(signatoryCompany?.trim() ? [{ text: signatoryCompany.trim(), bold: true, fontSize: 9.5 }] : []),
+		...(signatoryTitle?.trim() ? [{ text: signatoryTitle.trim(), fontSize: 9 }] : []),
+	];
+}
+
+function wageSignatureBlockHeight(signature: SignatureImage | null, lines: SignatureLine[]) {
+	const fitted = signature ? fitInto(signature, WAGE_SIGNATURE_WIDTH, WAGE_SIGNATURE_HEIGHT) : null;
+	let height = fitted ? fitted.height + 4 : 0;
+	for (const line of lines) height += (line.fontSize ?? 9.5) * 0.42 + 2.5;
+	return height;
+}
+
+function drawWageRegisterHeader(doc: PdfDoc, register: WageRegisterResponse) {
 	const pageWidth = doc.internal.pageSize.getWidth();
-	const margin = 12;
 	const center = pageWidth / 2;
-	let y = 14;
+	let y = 12;
 
 	const underlined = (text: string, x: number, top: number, size: number) => {
+		doc.setFont('helvetica', 'bold');
 		doc.setFontSize(size);
 		doc.text(text, x, top, { align: 'center' });
 		const width = doc.getTextWidth(text);
@@ -211,46 +234,57 @@ export async function exportWageRegisterPdf(register: WageRegisterResponse, acti
 		doc.line(x - width / 2, top + 1, x + width / 2, top + 1);
 	};
 
-	doc.setFont('helvetica', 'bold');
 	underlined(register.header.title, center, y, 15);
-	y += 6;
+	y += 5.5;
 	if (register.header.formTitle) {
+		doc.setFont('helvetica', 'bold');
 		doc.setFontSize(11);
 		doc.text(register.header.formTitle, center, y, { align: 'center' });
-		y += 6;
+		y += 5.5;
 	}
 	const contractLine = registerContractLine(register);
 	if (contractLine) {
-		const lines = doc.splitTextToSize(contractLine, pageWidth - margin * 2 - 40) as string[];
+		const lines = doc.splitTextToSize(contractLine, pageWidth - WAGE_PAGE_MARGIN * 2 - 40) as string[];
 		lines.forEach((line) => {
 			underlined(line, center, y, 10);
-			y += 5;
+			y += 4.6;
 		});
 	}
-	y += 1;
+	y += 0.6;
+	doc.setFont('helvetica', 'bold');
 	doc.setFontSize(9.5);
-	doc.text(`Name of Contractor :- ${register.header.contractorName}`, margin, y);
-	doc.text(`Period- ${register.periodLabel}`, pageWidth - margin, y, { align: 'right' });
-	y += 5;
+	doc.text(`Name of Contractor :- ${register.header.contractorName}`, WAGE_PAGE_MARGIN, y);
+	doc.text(`Period- ${register.periodLabel}`, pageWidth - WAGE_PAGE_MARGIN, y, { align: 'right' });
+	y += 4.6;
 	const poLine = registerPoLine(register);
 	if (poLine) {
-		doc.text(poLine, margin, y);
-		y += 3;
+		doc.text(poLine, WAGE_PAGE_MARGIN, y);
+		y += 2.6;
 	}
+	return y;
+}
 
+function drawWageRegisterTable(
+	doc: PdfDoc,
+	autoTable: AutoTableFn,
+	register: WageRegisterResponse,
+	rows: WageRegisterRow[],
+	startY: number,
+	withTotals: boolean,
+) {
 	const columns = registerColumns(register);
 	autoTable(doc, {
-		startY: y + 1,
-		margin: { left: margin, right: margin },
+		startY: startY + 1,
+		margin: { left: WAGE_PAGE_MARGIN, right: WAGE_PAGE_MARGIN, bottom: WAGE_PAGE_BOTTOM },
 		theme: 'grid',
 		head: [
 			columns.map((column) => column.title),
 			columns.map((column) => column.letter),
 		],
-		body: register.rows.map((row) => columns.map((column) => column.text(row))),
-		foot: [columns.map((column) => column.totalText)],
-		showFoot: 'lastPage',
-		styles: { font: 'helvetica', fontSize: 8.5, cellPadding: 1.6, textColor: 20, lineColor: 20, lineWidth: 0.2, valign: 'middle' },
+		body: rows.map((row) => columns.map((column) => column.text(row))),
+		foot: withTotals ? [columns.map((column) => column.totalText)] : undefined,
+		showFoot: withTotals ? 'lastPage' : false,
+		styles: { font: 'helvetica', fontSize: 8.5, cellPadding: 1.05, textColor: 20, lineColor: 20, lineWidth: 0.2, valign: 'middle' },
 		headStyles: { fillColor: [255, 255, 255], textColor: 20, fontStyle: 'bold', halign: 'center', fontSize: 7.5 },
 		footStyles: { fillColor: [255, 255, 255], textColor: 20, fontStyle: 'bold', halign: 'center' },
 		columnStyles: Object.fromEntries(columns.map((_, index) => [
@@ -258,38 +292,97 @@ export async function exportWageRegisterPdf(register: WageRegisterResponse, acti
 			index === 0 ? { halign: 'center' as const, cellWidth: 12 } : index === 1 ? { cellWidth: 52 } : index === 2 ? { halign: 'center' as const, cellWidth: 26 } : { halign: 'center' as const },
 		])),
 	});
+	return (doc as PdfDoc & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? startY;
+}
 
-	const pageHeight = doc.internal.pageSize.getHeight();
-	let cursor = ((doc as InstanceType<typeof jsPDF> & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 7;
-	if (register.header.note) {
-		doc.setFont('helvetica', 'normal');
-		doc.setFontSize(9);
-		const noteLines = doc.splitTextToSize(`Note:-${register.header.note}`, pageWidth - margin * 2) as string[];
-		doc.text(noteLines, margin, cursor);
-		cursor += noteLines.length * 4;
+function wageNoteHeight(doc: PdfDoc, register: WageRegisterResponse) {
+	if (!register.header.note) return 0;
+	const pageWidth = doc.internal.pageSize.getWidth();
+	doc.setFont('helvetica', 'normal');
+	doc.setFontSize(9);
+	const noteLines = doc.splitTextToSize(`Note:-${register.header.note}`, pageWidth - WAGE_PAGE_MARGIN * 2) as string[];
+	return noteLines.length * 4;
+}
+
+function wagePageFits(
+	JsPdf: typeof import('jspdf').jsPDF,
+	autoTable: AutoTableFn,
+	register: WageRegisterResponse,
+	rows: WageRegisterRow[],
+	withClosing: boolean,
+	blockHeight: number,
+) {
+	const doc = new JsPdf({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+	const startY = drawWageRegisterHeader(doc, register);
+	const finalY = drawWageRegisterTable(doc, autoTable, register, rows, startY, withClosing);
+	if (doc.getNumberOfPages() !== 1) return false;
+	let cursor = finalY + 4;
+	if (withClosing) {
+		cursor += wageNoteHeight(doc, register);
+		if (blockHeight) cursor += 1 + blockHeight;
 	}
+	return cursor <= doc.internal.pageSize.getHeight() - WAGE_PAGE_BOTTOM;
+}
 
-	if (hasSignatureBlock(register)) {
-		const { signatoryCompany, signatoryTitle, signatureImage } = register.header;
-		const signature = await loadSignatureImage(signatureImage);
-		const blockHeight = signature ? 58 : 16;
-		if (cursor + blockHeight > pageHeight - margin) {
-			doc.addPage();
-			cursor = margin + 4;
+/** Up to 13 employees per page. The last page keeps the total, note and stamp with those employees. */
+function splitWageRegisterPages(
+	JsPdf: typeof import('jspdf').jsPDF,
+	autoTable: AutoTableFn,
+	register: WageRegisterResponse,
+	blockHeight: number,
+) {
+	const pages: WageRegisterRow[][] = [];
+	let rest = register.rows;
+	while (rest.length) {
+		const closingFits = rest.length <= WAGE_ROWS_PER_PAGE
+			&& wagePageFits(JsPdf, autoTable, register, rest, true, blockHeight);
+		if (closingFits) {
+			pages.push(rest);
+			break;
 		}
+		let take = Math.min(WAGE_ROWS_PER_PAGE, Math.max(1, rest.length - 1));
+		while (take > 1 && !wagePageFits(JsPdf, autoTable, register, rest.slice(0, take), false, 0)) take -= 1;
+		pages.push(rest.slice(0, take));
+		rest = rest.slice(take);
+	}
+	return pages.length ? pages : [[]];
+}
+
+export async function exportWageRegisterPdf(register: WageRegisterResponse, action: PdfAction = 'download') {
+	const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+	const signature = hasSignatureBlock(register) ? await loadSignatureImage(register.header.signatureImage) : null;
+	const signatureLines = hasSignatureBlock(register) ? wageSignatureLines(register) : [];
+	const blockHeight = signatureLines.length || signature ? wageSignatureBlockHeight(signature, signatureLines) : 0;
+	const pages = splitWageRegisterPages(jsPDF, autoTable, register, blockHeight);
+	const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+	pages.forEach((rows, index) => {
+		if (index > 0) doc.addPage();
+		const startY = drawWageRegisterHeader(doc, register);
+		const lastPage = index === pages.length - 1;
+		const finalY = drawWageRegisterTable(doc, autoTable, register, rows, startY, lastPage);
+		if (!lastPage) return;
+
+		const pageWidth = doc.internal.pageSize.getWidth();
+		let cursor = finalY + 4;
+		if (register.header.note) {
+			doc.setFont('helvetica', 'normal');
+			doc.setFontSize(9);
+			const noteLines = doc.splitTextToSize(`Note:-${register.header.note}`, pageWidth - WAGE_PAGE_MARGIN * 2) as string[];
+			doc.text(noteLines, WAGE_PAGE_MARGIN, cursor);
+			cursor += noteLines.length * 4;
+		}
+		if (!blockHeight) return;
 		drawPdfSignatureBlock(doc, {
-			x: margin,
-			y: cursor + 2,
+			x: WAGE_PAGE_MARGIN,
+			y: cursor + 1,
 			align: 'left',
 			signature,
-			maxWidth: 110,
-			maxHeight: 42,
-			lines: [
-				...(signatoryCompany?.trim() ? [{ text: signatoryCompany.trim(), bold: true, fontSize: 9.5 }] : []),
-				...(signatoryTitle?.trim() ? [{ text: signatoryTitle.trim(), fontSize: 9 }] : []),
-			],
+			maxWidth: WAGE_SIGNATURE_WIDTH,
+			maxHeight: WAGE_SIGNATURE_HEIGHT,
+			lines: signatureLines,
 		});
-	}
+	});
 
 	const portrait = await rotateLandscapeToPortraitA4(doc.output('blob'));
 	return finishPdfBlob(portrait, fileName(register, 'pdf'), action);

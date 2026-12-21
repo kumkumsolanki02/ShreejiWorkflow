@@ -5,8 +5,8 @@ const AttendanceUpload = require('../models/AttendanceUpload');
 const Employee = require('../models/Employee');
 const Location = require('../models/Location');
 const User = require('../models/User');
-const { ATTENDANCE_STATUSES, MAX_MONTH_WORKING_DAYS, PAID_DAY_VALUE, STATUS_CODES, summarizeAttendance } = require('../utils/attendanceStatus');
-const { canMarkAttendanceOn, countsAttendanceOn, hasJoinedBy, isSunday } = require('../utils/employeeStatus');
+const { ATTENDANCE_STATUSES, STATUS_CODES, summarizeAttendance } = require('../utils/attendanceStatus');
+const { canMarkAttendanceOn, countsAttendanceOn, hasJoinedBy } = require('../utils/employeeStatus');
 const { httpError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/validation');
 const { employeeDesignationMongoFilter } = require('../utils/locationPosts');
@@ -218,7 +218,6 @@ async function markAttendance(user, input = {}) {
   }
   if (date > currentDateInTimeZone(input.timeZone || 'UTC')) throw httpError(400, 'Attendance cannot be marked for a future date.');
   if (!ATTENDANCE_STATUSES.includes(status)) throw httpError(400, 'Select a valid attendance status.');
-  if (isSunday(date)) throw httpError(400, 'Sunday is a weekly off. Attendance cannot be marked on Sundays.');
   if (locationId && !mongoose.isValidObjectId(locationId)) throw httpError(400, 'Invalid location id.');
   if (user.role === 'admin' && !mongoose.isValidObjectId(input.organizationId)) {
     throw httpError(400, 'A valid organization id is required.');
@@ -416,62 +415,6 @@ async function getAttendanceUploadFile(user, uploadId) {
   };
 }
 
-const OVER_MONTH_LIMIT_REASON = `Left blank: the month already has ${MAX_MONTH_WORKING_DAYS} paid days.`;
-
-/**
- * Leaves sheet readings blank from the day an employee would pass MAX_MONTH_WORKING_DAYS paid days in the month,
- * counting days already saved first. Days already saved are not read from the sheet, so they are skipped.
- */
-function limitReadingsToMonth(readings, existing) {
-  let paidDays = existing.reduce((sum, status) => sum + (PAID_DAY_VALUE[status] || 0), 0);
-  readings.forEach((reading, index) => {
-    if (!reading || existing[index]) return;
-    const value = PAID_DAY_VALUE[reading.status] || 0;
-    if (paidDays + value > MAX_MONTH_WORKING_DAYS) {
-      readings[index] = { ...reading, status: null, confidence: 'high', suggested: null, reason: OVER_MONTH_LIMIT_REASON };
-      return;
-    }
-    paidDays += value;
-  });
-}
-
-/**
- * Splits attendance about to be written into the days that keep each employee within MAX_MONTH_WORKING_DAYS paid
- * days a month and the days that would pass it. Days already saved and not being overwritten count first; then
- * the new days are taken in date order.
- */
-async function keepWithinMonthLimit(organizationId, writes) {
-  if (!writes.some((entry) => PAID_DAY_VALUE[entry.status])) return { kept: writes, overLimit: [] };
-  const months = [...new Set(writes.map((entry) => entry.date.slice(0, 7)))];
-  const saved = await Attendance.find({
-    organizationId,
-    employeeId: { $in: [...new Set(writes.map((entry) => String(entry.employeeId)))] },
-    $or: months.map((month) => ({ date: { $gte: `${month}-01`, $lte: `${month}-31` } })),
-  }).select('employeeId date status').lean();
-  const writeKeys = new Set(writes.map((entry) => `${String(entry.employeeId)}|${entry.date}`));
-  const savedStatus = new Map();
-  const paidByMonth = new Map();
-  const addPaid = (key, value) => paidByMonth.set(key, (paidByMonth.get(key) || 0) + value);
-  for (const record of saved) {
-    const key = `${String(record.employeeId)}|${record.date}`;
-    savedStatus.set(key, record.status);
-    if (!writeKeys.has(key)) addPaid(`${String(record.employeeId)}|${String(record.date).slice(0, 7)}`, PAID_DAY_VALUE[record.status] || 0);
-  }
-  const overLimit = new Set();
-  for (const entry of [...writes].sort((left, right) => left.date.localeCompare(right.date))) {
-    const key = `${String(entry.employeeId)}|${entry.date}`;
-    const monthKey = `${String(entry.employeeId)}|${entry.date.slice(0, 7)}`;
-    const value = PAID_DAY_VALUE[entry.status] || 0;
-    if ((paidByMonth.get(monthKey) || 0) + value > MAX_MONTH_WORKING_DAYS) {
-      overLimit.add(entry);
-      addPaid(monthKey, PAID_DAY_VALUE[savedStatus.get(key)] || 0);
-      continue;
-    }
-    addPaid(monthKey, value);
-  }
-  return { kept: writes.filter((entry) => !overLimit.has(entry)), overLimit: [...overLimit] };
-}
-
 async function parseAttendanceMonth(user, input = {}) {
   requireAdmin(user);
   const selected = parseMonthInput(input.month);
@@ -535,13 +478,12 @@ async function parseAttendanceMonth(user, input = {}) {
       const employee = matched.employee;
       const readings = Array.from({ length: lastImportableDay }, (_, index) => {
         const date = `${selected.month}-${String(index + 1).padStart(2, '0')}`;
-        if (isSunday(date) || (employee && (!canMarkAttendanceOn(employee, date) || !hasJoinedBy(employee, date)))) return null;
+        if (employee && (!canMarkAttendanceOn(employee, date) || !hasJoinedBy(employee, date))) return null;
         return row.days[index + 1] || null;
       });
       const existing = Array.from({ length: lastImportableDay }, (_, index) => (
         employee ? existingByKey.get(`${String(employee._id)}|${index + 1}`) || null : null
       ));
-      if (employee) limitReadingsToMonth(readings, existing);
       return {
         extractedName: row.extractedName,
         extractedParentName: row.extractedParentName || '',
@@ -602,7 +544,7 @@ async function bulkMarkAttendance(user, input = {}) {
     const status = entry?.status;
     const date = entry?.date || defaultDate;
     const key = `${employeeId}|${date}`;
-    if (!employeesById.has(employeeId) || !ATTENDANCE_STATUSES.includes(status) || !isValidDate(date) || isSunday(date) || date > today || seen.has(key)) {
+    if (!employeesById.has(employeeId) || !ATTENDANCE_STATUSES.includes(status) || !isValidDate(date) || date > today || seen.has(key)) {
       skippedInvalid += 1;
       continue;
     }
@@ -633,11 +575,10 @@ async function bulkMarkAttendance(user, input = {}) {
     else if (entry.replace) writes.push(entry);
     else skippedDuplicates += 1;
   }
-  const { kept, overLimit } = await keepWithinMonthLimit(organizationId, writes);
   const toInsert = [];
-  const toUpdate = kept.filter((entry) => !entry.isNew);
+  const toUpdate = writes.filter((entry) => !entry.isNew);
 
-  for (const entry of kept.filter((item) => item.isNew)) {
+  for (const entry of writes.filter((item) => item.isNew)) {
     toInsert.push({
       organizationId,
       employeeId: entry.employeeId,
@@ -685,7 +626,6 @@ async function bulkMarkAttendance(user, input = {}) {
     skippedInvalid,
     skippedBlocked,
     ...(skippedNotJoined > 0 ? { skippedNotJoined } : {}),
-    ...(overLimit.length > 0 ? { skippedOverLimit: overLimit.length } : {}),
   };
 }
 
@@ -727,9 +667,6 @@ async function getAttendanceRegister(user, input = {}) {
     if (!marksByEmployee.has(key)) marksByEmployee.set(key, new Map());
     marksByEmployee.get(key).set(Number(record.date.slice(8, 10)), publicStatus(record.status));
   }
-  const sundays = new Set(Array.from({ length: daysInMonth }, (_, index) => index)
-    .filter((index) => isSunday(`${input.month}-${String(index + 1).padStart(2, '0')}`)));
-
   const today = currentDateInTimeZone(input.timeZone || 'UTC');
   const elapsedDays = today.slice(0, 7) > input.month
     ? daysInMonth
@@ -751,8 +688,7 @@ async function getAttendanceRegister(user, input = {}) {
       const marks = marksByEmployee.get(String(employee._id)) || new Map();
       const statuses = [...marks.values()];
       const workingDays = workingDaysFor(employee);
-      const countableDays = Array.from({ length: workingDays }, (_, day) => day).filter((day) => !sundays.has(day)).length;
-      const stats = summarizeAttendance(statuses, countableDays);
+      const stats = summarizeAttendance(statuses, workingDays);
       return {
         serial: index + 1,
         employeeId: String(employee._id),
@@ -763,12 +699,12 @@ async function getAttendanceRegister(user, input = {}) {
         disabledOn: employee.status === 'disabled' ? employee.disabledOn || '' : '',
         workingDays,
         days: Array.from({ length: daysInMonth }, (_, day) => STATUS_CODES[marks.get(day + 1)] || ''),
-        totalPresent: Math.min(MAX_MONTH_WORKING_DAYS, stats.presentDays + stats.halfDays * 0.5),
+        totalPresent: stats.presentDays + stats.halfDays * 0.5,
         stats,
       };
     });
 
-  const workingMarks = (row) => row.days.slice(0, row.workingDays).filter((_, index) => !sundays.has(index));
+  const workingMarks = (row) => row.days.slice(0, row.workingDays);
 
   const totals = { present: 0, absent: 0, halfDays: 0, paidLeaves: 0, otherLeaves: 0, weeklyOffs: 0, holidays: 0, workingDays: 0 };
   let unmarked = 0;

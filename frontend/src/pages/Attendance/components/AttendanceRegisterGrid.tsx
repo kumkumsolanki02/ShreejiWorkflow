@@ -101,7 +101,6 @@ function stickyCell(left: number, width: number) {
 
 type RegisterRowProps = {
   row: AttendanceRegisterRow;
-  dayHeaders: DayHeader[];
   month: string;
   lastEditableDay: number;
   isEditing: boolean;
@@ -114,7 +113,6 @@ type RegisterRowProps = {
 
 const RegisterRow = memo(function RegisterRow({
   row,
-  dayHeaders,
   month,
   lastEditableDay,
   isEditing,
@@ -173,13 +171,6 @@ const RegisterRow = memo(function RegisterRow({
         {row.skillCategory || '—'}
       </Box>
       {row.days.map((mark, dayIndex) => {
-        if (dayHeaders[dayIndex]?.isSunday) {
-          return (
-            <Box as="td" key={dayIndex} px={0.5} py={1.5} textAlign="center" bg="orange.50" borderBottom="1px solid" borderColor="slate.100">
-              <Box aria-label={`${row.name} day ${dayIndex + 1}: Sunday`} title="Sunday · weekly off" w={CELL_SIZE} h={CELL_SIZE} display="inline-block" />
-            </Box>
-          );
-        }
         const isElapsed = dayIndex < lastEditableDay;
         const isBlocked = row.employeeStatus === 'disabled'
           && (!row.disabledOn || dayDate(month, dayIndex + 1) >= row.disabledOn);
@@ -391,7 +382,6 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
     const targets: { dayIndex: number; previousMark: AttendanceRegisterMark }[] = [];
 
     for (let dayIndex = 0; dayIndex < row.days.length; dayIndex += 1) {
-      if (dayHeaders[dayIndex]?.isSunday) continue;
       if (dayIndex >= lastEditableDay) continue;
       const dateStr = dayDate(month, dayIndex + 1);
       const isBlocked = row.employeeStatus === 'disabled' && (!row.disabledOn || dateStr >= row.disabledOn);
@@ -427,7 +417,7 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
       });
 
       const applied = (result.saved || 0) + (result.updated || 0);
-      if (result.skippedOverLimit || result.skippedBlocked || result.skippedNotJoined || applied === 0) {
+      if (result.skippedBlocked || result.skippedNotJoined || applied === 0) {
         setRefreshToken((current) => current + 1);
       }
 
@@ -436,20 +426,16 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
           title: `No attendance saved for ${row.name}`,
           description: result.skippedNotJoined
             ? `Joining date is after these days (${result.skippedNotJoined} skipped). Fix Date of joining on the employee profile.`
-            : result.skippedOverLimit
-              ? `${result.skippedOverLimit} day${result.skippedOverLimit === 1 ? '' : 's'} hit the 26 paid-day monthly limit.`
-              : 'Check joining date, Sundays, and future days.',
+            : 'Check joining date and future days.',
           status: 'warning',
           position: 'top',
         });
       } else {
         toast({
           title: `Filled ${applied} day${applied === 1 ? '' : 's'} as ${ATTENDANCE_STATUS_META[status].label} for ${row.name}`,
-          description: result.skippedOverLimit
-            ? `${result.skippedOverLimit} day${result.skippedOverLimit === 1 ? '' : 's'} left blank (26 paid-day monthly limit).`
-            : result.skippedNotJoined
-              ? `${result.skippedNotJoined} day${result.skippedNotJoined === 1 ? '' : 's'} skipped (before joining date).`
-              : undefined,
+          description: result.skippedNotJoined
+            ? `${result.skippedNotJoined} day${result.skippedNotJoined === 1 ? '' : 's'} skipped (before joining date).`
+            : undefined,
           status: 'success',
           position: 'top',
         });
@@ -678,10 +664,6 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
                 <Text>{mark ? `${mark} ${markStyles[mark].label}` : markStyles[mark].label}</Text>
               </HStack>
             ))}
-            <HStack spacing={1.5}>
-              <Box w="14px" h="14px" borderRadius="4px" bg="orange.50" border="1px solid" borderColor="orange.100" />
-              <Text>Sunday (off)</Text>
-            </HStack>
           </HStack>
         </HStack>
 
@@ -753,7 +735,6 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
                   <RegisterRow
                     key={row.employeeId}
                     row={row}
-                    dayHeaders={dayHeaders}
                     month={month}
                     lastEditableDay={lastEditableDay}
                     isEditing={isEditing}
@@ -824,7 +805,6 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
               result.updated ? `${result.updated} updated.` : '',
               result.skippedNotJoined ? `${result.skippedNotJoined} skipped (before joining date).` : '',
               result.skippedBlocked ? `${result.skippedBlocked} skipped for blocked employees.` : '',
-              result.skippedOverLimit ? `${result.skippedOverLimit} left blank because the month already has 26 paid days.` : '',
             ].filter(Boolean).join(' ') || undefined,
             status: applied > 0 ? 'success' : 'warning',
             position: 'top',

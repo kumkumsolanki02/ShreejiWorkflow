@@ -1,5 +1,5 @@
 import { CheckCircleIcon } from '@chakra-ui/icons';
-import { Alert, Box, Flex, HStack, Skeleton, Stack, Text } from '@chakra-ui/react';
+import { Box, Flex, HStack, Skeleton, Stack, Text } from '@chakra-ui/react';
 import { ContentCard } from '../../../components/ui';
 import type { DashboardSummary } from '../../../services/dashboardService';
 
@@ -34,17 +34,13 @@ function TodayAttendanceCard({ counts, dateLabel, isLoading }: TodayAttendanceCa
 				</Stack>
 			) : (
 				<Stack spacing={5}>
-					{counts.isSunday ? (
-						<Alert status="info" borderRadius="md" fontSize="sm">Sunday is a weekly off — no attendance needs marking today.</Alert>
-					) : (
-						<Flex align="baseline" justify="space-between">
-							<Box>
-								<Text fontSize="3xl" fontWeight="800" color="slate.900" lineHeight="1">{markedPercent}%</Text>
-								<Text fontSize="xs" color="slate.500" mt={1}>of active employees marked</Text>
-							</Box>
-							<Text fontSize="sm" fontWeight="600" color="slate.500">{marked}/{total}</Text>
-						</Flex>
-					)}
+					<Flex align="baseline" justify="space-between">
+						<Box>
+							<Text fontSize="3xl" fontWeight="800" color="slate.900" lineHeight="1">{markedPercent}%</Text>
+							<Text fontSize="xs" color="slate.500" mt={1}>of active employees marked</Text>
+						</Box>
+						<Text fontSize="sm" fontWeight="600" color="slate.500">{marked}/{total}</Text>
+					</Flex>
 					<Flex h="10px" borderRadius="full" overflow="hidden" bg="slate.100">
 						{segments.map((segment) => (
 							<Box key={segment.key} w={total ? `${(counts[segment.key] / total) * 100}%` : 0} bg={segment.color} transition="width 0.3s ease" />

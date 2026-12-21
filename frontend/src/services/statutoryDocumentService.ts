@@ -60,9 +60,17 @@ export type StatutoryDistributeResult = {
 	locations: StatutoryLocationResult[];
 };
 
+export type EsicTransactionMatch = {
+	ready: boolean;
+	employerCodes: string[];
+	matchedCodes: string[];
+	matchedCount: number;
+};
+
 export type StatutoryDocumentsListResponse = {
 	documents: StatutoryLocationResult[];
 	sources: StatutorySourceUpload[];
+	esicTransactionMatch?: EsicTransactionMatch;
 };
 
 export type BankTransactionStatus =
@@ -167,6 +175,7 @@ export async function listStatutoryDocuments(params: {
 	return {
 		documents: data.documents || [],
 		sources: data.sources || [],
+		esicTransactionMatch: data.esicTransactionMatch,
 	};
 }
 

@@ -4,7 +4,6 @@ import type { DashboardLocation } from '../../../services/dashboardService';
 
 type LocationAttendanceCardProps = {
 	locations: DashboardLocation[];
-	isSunday: boolean;
 	isLoading: boolean;
 	onOpenAttendance: () => void;
 };
@@ -24,7 +23,7 @@ function rateColor(rate: number) {
 	return 'red.500';
 }
 
-function LocationAttendanceCard({ locations, isSunday, isLoading, onOpenAttendance }: LocationAttendanceCardProps) {
+function LocationAttendanceCard({ locations, isLoading, onOpenAttendance }: LocationAttendanceCardProps) {
 	const columns: DataTableColumn<DashboardLocation>[] = [
 		{
 			key: 'site',
@@ -42,7 +41,7 @@ function LocationAttendanceCard({ locations, isSunday, isLoading, onOpenAttendan
 		{ key: 'employees', header: 'Staff', align: 'right', render: (site) => <Text fontWeight="600">{site.employees}</Text> },
 		{
 			key: 'today',
-			header: isSunday ? 'Today (Sunday off)' : 'Today',
+			header: 'Today',
 			hideBelow: 'md',
 			render: (site) => {
 				const total = todaySegments.reduce((sum, segment) => sum + site.today[segment.key], 0);

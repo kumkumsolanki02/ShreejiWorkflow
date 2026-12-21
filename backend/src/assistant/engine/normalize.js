@@ -141,7 +141,7 @@ function containsPhrase(text, phrase) {
   return String(text || '').toLowerCase().includes(needle);
 }
 
-/** Working (Mon–Sat) dates in YYYY-MM up to today (no future, no Sundays). */
+/** Every date in YYYY-MM up to today, including the month's 28 to 31 days. */
 function workingDatesInMonth(month, timeZone = 'Asia/Kolkata') {
   if (!/^\d{4}-\d{2}$/.test(String(month || ''))) return [];
   const today = currentDateInTimeZone(timeZone);
@@ -151,8 +151,6 @@ function workingDatesInMonth(month, timeZone = 'Asia/Kolkata') {
   for (let day = 1; day <= lastDay; day += 1) {
     const value = `${month}-${String(day).padStart(2, '0')}`;
     if (value > today) break;
-    const weekday = new Date(`${value}T12:00:00.000Z`).getUTCDay();
-    if (weekday === 0) continue; // Sunday off
     dates.push(value);
   }
   return dates;

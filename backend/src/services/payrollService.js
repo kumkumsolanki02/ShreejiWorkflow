@@ -73,7 +73,7 @@ function dayDate(day) {
   return typeof day === 'string' ? '' : (day.date || '');
 }
 
-/** Attendance totals over a period, summed month by month so each month pays at most 26 days. */
+/** Attendance totals over a period, summed month by month so each month pays the days marked in that month. */
 function monthlyAttendance(statusesByMonth = new Map()) {
   const total = { presentDays: 0, absentDays: 0, halfDays: 0, paidLeaves: 0, otherLeaves: 0, paidDays: 0 };
   for (const days of statusesByMonth.values()) {
@@ -86,7 +86,7 @@ function monthlyAttendance(statusesByMonth = new Map()) {
 
 /**
  * Man-day-weighted daily wage and gross pay for one employee: each paid attendance day uses the category-of-skill
- * price that applied on that calendar day. When a month is capped at 26 paid days, wages scale in the same ratio.
+ * price that applied on that calendar day.
  */
 function paidWageForEmployee(employee, attendanceByMonth, skillLookup) {
   const counts = monthlyAttendance(attendanceByMonth);

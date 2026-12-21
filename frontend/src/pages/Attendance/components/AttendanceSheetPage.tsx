@@ -180,13 +180,11 @@ function AttendanceSheetPage({ organizationId }: AttendanceSheetPageProps) {
 	}
 
 	const days = useMemo(() => Array.from({ length: template?.daysInMonth ?? 0 }, (_, index) => index + 1), [template]);
-	const sundays = useMemo(() => new Set(days.filter((day) => weekdayOf(month, day) === 0).map((day) => day - 1)), [days, month]);
 	const rows = template?.rows ?? [];
 	const filledCells = rows.reduce((sum, row) => sum + (marks[row.employeeId] || []).filter(Boolean).length, 0);
 	const totalMandays = rows.reduce((sum, row) => sum + presentTotal(marks[row.employeeId] || []), 0);
 
 	function setCell(employeeId: string, dayIndex: number) {
-		if (sundays.has(dayIndex)) return;
 		updateMarks((current) => {
 			const rowMarks = [...(current[employeeId] || [])];
 			rowMarks[dayIndex] = rowMarks[dayIndex] === brush ? '' : brush;
@@ -195,7 +193,6 @@ function AttendanceSheetPage({ organizationId }: AttendanceSheetPageProps) {
 	}
 
 	function fillDay(dayIndex: number) {
-		if (sundays.has(dayIndex)) return;
 		updateMarks((current) => Object.fromEntries(Object.entries(current).map(([employeeId, rowMarks]) => {
 			const next = [...rowMarks];
 			next[dayIndex] = brush;
@@ -206,14 +203,14 @@ function AttendanceSheetPage({ organizationId }: AttendanceSheetPageProps) {
 	function fillRow(employeeId: string) {
 		updateMarks((current) => ({
 			...current,
-			[employeeId]: (current[employeeId] || []).map((_, index) => (sundays.has(index) ? '' : brush)),
+			[employeeId]: (current[employeeId] || []).map(() => brush),
 		}));
 	}
 
 	function fillAll(onlyBlanks: boolean) {
 		updateMarks((current) => Object.fromEntries(Object.entries(current).map(([employeeId, rowMarks]) => [
 			employeeId,
-			rowMarks.map((mark, index) => (sundays.has(index) || (onlyBlanks && mark) ? mark : brush)),
+			rowMarks.map((mark) => (onlyBlanks && mark ? mark : brush)),
 		])));
 	}
 
@@ -376,7 +373,7 @@ function AttendanceSheetPage({ organizationId }: AttendanceSheetPageProps) {
 					})}
 					<HStack spacing={1} ml={{ md: 'auto' }} color="slate.500" fontSize="xs">
 						<InfoOutlineIcon />
-						<Text>Click a day number to fill the whole column, or "Fill row" for one employee. Sundays stay blank.</Text>
+						<Text>Click a day number to fill the whole column, or "Fill row" for one employee. A 31-day month can count 31 days.</Text>
 					</HStack>
 				</Flex>
 
@@ -394,28 +391,25 @@ function AttendanceSheetPage({ organizationId }: AttendanceSheetPageProps) {
 									<Box as="th" position="sticky" left={0} zIndex={2} bg="white" minW={`${NAME_WIDTH}px`} textAlign="left" px={3} py={2} borderBottom="1px solid" borderColor="slate.200" color="slate.600">
 										Employee
 									</Box>
-									{days.map((day) => {
-										const isSunday = sundays.has(day - 1);
-										return (
-											<Box as="th" key={day} p={0.5} borderBottom="1px solid" borderColor="slate.200" bg={isSunday ? 'slate.100' : 'white'}>
-												<Tooltip label={isSunday ? 'Sunday — weekly off' : `Fill day ${day} with ${brushLabel(brush)}`} hasArrow>
+									{days.map((day) => (
+											<Box as="th" key={day} p={0.5} borderBottom="1px solid" borderColor="slate.200" bg="white">
+												<Tooltip label={`Fill day ${day} with ${brushLabel(brush)}`} hasArrow>
 													<Box
 														as="button"
 														type="button"
 														w={CELL_SIZE}
 														py={1}
 														borderRadius="md"
-														cursor={isSunday ? 'not-allowed' : 'pointer'}
-														_hover={isSunday ? undefined : { bg: 'brand.50' }}
+														cursor="pointer"
+														_hover={{ bg: 'brand.50' }}
 														onClick={() => fillDay(day - 1)}
 													>
-														<Text fontSize="9px" color={isSunday ? 'red.400' : 'slate.400'}>{WEEKDAY[weekdayOf(month, day)]}</Text>
+														<Text fontSize="9px" color="slate.400">{WEEKDAY[weekdayOf(month, day)]}</Text>
 														<Text fontWeight="700" color="slate.700">{day}</Text>
 													</Box>
 												</Tooltip>
 											</Box>
-										);
-									})}
+									))}
 									<Box as="th" px={2} borderBottom="1px solid" borderColor="slate.200" color="slate.600" whiteSpace="nowrap">Total P</Box>
 								</Box>
 							</Box>
@@ -435,11 +429,10 @@ function AttendanceSheetPage({ organizationId }: AttendanceSheetPageProps) {
 											</Box>
 											{days.map((day) => {
 												const dayIndex = day - 1;
-												const isSunday = sundays.has(dayIndex);
 												const mark = rowMarks[dayIndex] || '';
 												const style = REGISTER_MARK_META[mark];
 												return (
-													<Box as="td" key={day} p={0.5} borderBottom="1px solid" borderColor="slate.100" bg={isSunday ? 'slate.100' : undefined}>
+													<Box as="td" key={day} p={0.5} borderBottom="1px solid" borderColor="slate.100">
 														<Box
 															as="button"
 															type="button"
@@ -448,16 +441,16 @@ function AttendanceSheetPage({ organizationId }: AttendanceSheetPageProps) {
 															h={CELL_SIZE}
 															borderRadius="md"
 															border="1px solid"
-															borderColor={isSunday ? 'transparent' : style.border}
-															bg={isSunday ? 'transparent' : style.bg}
+															borderColor={style.border}
+															bg={style.bg}
 															color={style.color}
 															fontWeight="700"
 															fontSize="10px"
-															cursor={isSunday ? 'not-allowed' : 'pointer'}
-															_hover={isSunday ? undefined : { bg: style.hover }}
+															cursor="pointer"
+															_hover={{ bg: style.hover }}
 															onClick={() => setCell(row.employeeId, dayIndex)}
 														>
-															{isSunday ? '' : mark}
+															{mark}
 														</Box>
 													</Box>
 												);

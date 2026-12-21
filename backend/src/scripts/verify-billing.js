@@ -68,10 +68,10 @@ async function verifyLocationMonth({ user, organization, location, month, skills
   const employees = assigned.filter((employee) => employee.status !== 'disabled' || records.some((record) => String(record.employeeId) === String(employee._id)));
 
   const expected = new Map(employees.map((employee) => {
-    const days = records.filter((record) => String(record.employeeId) === String(employee._id) && new Date(`${record.date}T00:00:00Z`).getUTCDay() !== 0);
+    const days = records.filter((record) => String(record.employeeId) === String(employee._id));
     const count = (status) => days.filter((record) => record.status === status).length;
     const paidValue = (status) => ({ present: 1, half_day: 0.5, paid_leave: 1 }[status] || 0);
-    const paidDays = Math.min(26, count('present') + count('half_day') * 0.5 + count('paid_leave'));
+    const paidDays = count('present') + count('half_day') * 0.5 + count('paid_leave');
     const skill = skills.get(String(employee.skillCategory || '').trim().toLowerCase());
     const todayPrice = skill && priceOn(skill, organization.governmentType, organization.area, '9999-12-31');
     let wageSum = 0;

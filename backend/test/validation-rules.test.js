@@ -112,7 +112,7 @@ test('bulk attendance skips future dates and days before joining', async (t) => 
       { employeeId, status: 'present', date: future },
     ],
   });
-  assert.deepEqual(result, { saved: 1, updated: 0, skippedDuplicates: 0, skippedInvalid: 2, skippedBlocked: 0 });
+  assert.deepEqual(result, { saved: 1, updated: 0, skippedDuplicates: 0, skippedInvalid: 1, skippedBlocked: 0, skippedNotJoined: 1 });
   assert.deepEqual(inserted.map(({ date }) => date), ['2025-05-12']);
 });
 
@@ -268,13 +268,13 @@ function stubLocationEmployee(t) {
   });
 }
 
-test('saving attendance leaves days blank once the month has 26 paid days', async (t) => {
+test('saving attendance keeps days after the month already has 26 paid days', async (t) => {
   assert.equal(OCTOBER_WORKING_DATES.length, 27);
   stubLocationEmployee(t);
   const saved = OCTOBER_WORKING_DATES.slice(0, 25).map((date) => ({ employeeId, date, status: 'present' }));
   let inserted = [];
   stub(t, Attendance, {
-    find: (filter) => ({ select() { return this; }, lean: async () => (filter.$or ? saved : []) }),
+    find: () => ({ select() { return this; }, lean: async () => saved }),
     insertMany: async (docs) => { inserted = docs; return docs; },
   });
 
@@ -287,8 +287,11 @@ test('saving attendance leaves days blank once the month has 26 paid days', asyn
       { employeeId, status: 'half_day', date: OCTOBER_WORKING_DATES[25] },
     ],
   });
-  assert.deepEqual(result, { saved: 1, updated: 0, skippedDuplicates: 0, skippedInvalid: 0, skippedBlocked: 0, skippedOverLimit: 1 });
-  assert.deepEqual(inserted.map(({ date, status }) => [date, status]), [[OCTOBER_WORKING_DATES[25], 'half_day']]);
+  assert.deepEqual(result, { saved: 2, updated: 0, skippedDuplicates: 0, skippedInvalid: 0, skippedBlocked: 0 });
+  assert.deepEqual(inserted.map(({ date, status }) => [date, status]), [
+    [OCTOBER_WORKING_DATES[26], 'present'],
+    [OCTOBER_WORKING_DATES[25], 'half_day'],
+  ]);
 });
 
 test('absences are saved even after the month has 26 paid days', async (t) => {
@@ -296,7 +299,7 @@ test('absences are saved even after the month has 26 paid days', async (t) => {
   const saved = OCTOBER_WORKING_DATES.slice(0, 26).map((date) => ({ employeeId, date, status: 'present' }));
   let inserted = [];
   stub(t, Attendance, {
-    find: (filter) => ({ select() { return this; }, lean: async () => (filter.$or ? saved : []) }),
+    find: () => ({ select() { return this; }, lean: async () => saved }),
     insertMany: async (docs) => { inserted = docs; return docs; },
   });
 
@@ -376,7 +379,7 @@ test('only admins enter overtime, for this or an earlier month, in valid hours',
   assert.deepEqual(deleted, { employeeId, month: thisMonth });
 });
 
-test('a month sheet with 27 present days shows the 27th day blank', async (t) => {
+test('a month sheet with every day present keeps all 31 days', async (t) => {
   stubLocationEmployee(t);
   stub(t, Attendance, { find: () => ({ lean: async () => [] }) });
   const XLSX = require('xlsx');
@@ -399,8 +402,8 @@ test('a month sheet with 27 present days shows the 27th day blank', async (t) =>
     },
   });
   const [row] = result.rows;
-  assert.equal(row.marks.filter((mark) => mark === 'present').length, 26);
-  assert.equal(row.marks[30], null);
+  assert.equal(row.marks.filter((mark) => mark === 'present').length, 31);
+  assert.equal(row.marks[30], 'present');
   assert.equal(row.details[30].mark, 'P');
-  assert.equal(row.details[30].reason, 'Left blank: the month already has 26 paid days.');
+  assert.equal(row.details[30].reason, '');
 });

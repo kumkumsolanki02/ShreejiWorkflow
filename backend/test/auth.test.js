@@ -2381,15 +2381,15 @@ test('attendance totals use each day status, not the number of marked cells', ()
   assert.equal(stats.attendancePercentage, 31.25);
 });
 
-test('a month never counts more than 26 working or paid days', () => {
-  const stats = summarizeAttendance([...Array(26).fill('present'), 'paid_leave'], 27);
+test('a month counts every marked working and paid day', () => {
+  const stats = summarizeAttendance([...Array(26).fill('present'), 'paid_leave'], 31);
   assert.equal(stats.presentDays, 26);
-  assert.equal(stats.workingDays, 26);
-  assert.equal(stats.paidDays, 26);
-  assert.equal(stats.attendancePercentage, 100);
+  assert.equal(stats.workingDays, 31);
+  assert.equal(stats.paidDays, 27);
+  assert.equal(stats.attendancePercentage, 83.87);
 });
 
-test('payroll caps paid days at 26 in each month of a longer period', async () => {
+test('payroll pays every marked day in each month of a longer period', async () => {
   const originals = { employeeFind: Employee.find, attendanceFind: Attendance.find, userFind: User.find };
   const organizationId = '507f1f77bcf86cd799439011';
   const employee = { _id: '507f1f77bcf86cd799439031', name: 'Ram', email: 'ram@example.com', organizationId, dailySalary: 100, status: 'active' };
@@ -2405,8 +2405,8 @@ test('payroll caps paid days at 26 in each month of a longer period', async () =
   try {
     const payroll = await calculatePayroll({ role: 'admin' }, { organizationId: undefined, fromDate: '2026-01-01', toDate: '2026-02-28' });
     assert.equal(payroll.lines[0].presentDays, 47);
-    assert.equal(payroll.lines[0].paidDays, 46);
-    assert.equal(payroll.lines[0].grossPay, 4600);
+    assert.equal(payroll.lines[0].paidDays, 47);
+    assert.equal(payroll.lines[0].grossPay, 4700);
   } finally {
     Employee.find = originals.employeeFind;
     Attendance.find = originals.attendanceFind;
@@ -2453,10 +2453,7 @@ test('admins import a whole month and future days are skipped', async () => {
     );
     assert.equal(result.lastImportableDay, today);
     assert.equal(result.rows[0].marks.length, today);
-    assert.ok(result.rows[0].marks.every((mark, index) => {
-      const isSunday = new Date(`${month}-${String(index + 1).padStart(2, '0')}T00:00:00Z`).getUTCDay() === 0;
-      return mark === (isSunday ? null : 'present');
-    }));
+    assert.ok(result.rows[0].marks.every((mark) => mark === 'present'));
     assert.equal(result.rows[0].existing[0], 'absent');
     assert.equal(result.skippedFutureDays.length, daysInMonth - today);
 
@@ -2591,6 +2588,7 @@ test('attendance register builds the monthly Form XVI grid', async () => {
   const originalLocationFind = Location.findOne;
   const originalEmployeeFind = Employee.find;
   const originalAttendanceFind = Attendance.find;
+  const originalSettingsFind = DocumentSettings.findOne;
   const organizationId = '507f1f77bcf86cd799439011';
   const locationId = '507f1f77bcf86cd799439012';
   const ramId = '507f1f77bcf86cd799439021';
@@ -2604,6 +2602,7 @@ test('attendance register builds the monthly Form XVI grid', async () => {
   let attendanceFilter;
 
   User.findOne = () => queryResult({ id: organizationId, _id: organizationId, organizationName: 'Powergrid' });
+  DocumentSettings.findOne = () => ({ lean: async () => null });
   Location.findOne = () => queryResult({
     _id: locationId,
     organizationId,
@@ -2657,6 +2656,7 @@ test('attendance register builds the monthly Form XVI grid', async () => {
     Location.findOne = originalLocationFind;
     Employee.find = originalEmployeeFind;
     Attendance.find = originalAttendanceFind;
+    DocumentSettings.findOne = originalSettingsFind;
   }
 });
 
@@ -2778,6 +2778,7 @@ test('attendance register only expects attendance until the block date', async (
   const originalLocationFind = Location.findOne;
   const originalEmployeeFind = Employee.find;
   const originalAttendanceFind = Attendance.find;
+  const originalSettingsFind = DocumentSettings.findOne;
   const organizationId = '507f1f77bcf86cd799439011';
   const locationId = '507f1f77bcf86cd799439012';
   const activeId = '507f1f77bcf86cd799439021';
@@ -2790,6 +2791,7 @@ test('attendance register only expects attendance until the block date', async (
   ];
 
   User.findOne = () => queryResult({ id: organizationId, _id: organizationId, organizationName: 'Powergrid' });
+  DocumentSettings.findOne = () => ({ lean: async () => null });
   Location.findOne = () => queryResult({ _id: locationId, organizationId, designation: 'event' });
   Employee.find = (filter) => {
     if (filter.locationId) return { distinct: async () => employees.map(({ _id }) => _id) };
@@ -2812,17 +2814,18 @@ test('attendance register only expects attendance until the block date', async (
     assert.equal(blocked.totalPresent, 1);
     assert.equal(blocked.days[11], '');
     assert.equal(blocked.disabledOn, '2026-09-11');
-    // Sundays (6, 13, 20, 27 Sep 2026) are weekly offs and never expected.
+    // September 2026 has 30 days. The blocked employee counts only 1–10 Sep.
     assert.deepEqual(
       { employees: register.summary.employees, present: register.summary.present, absent: register.summary.absent, unmarked: register.summary.unmarked },
-      { employees: 2, present: 1, absent: 0, unmarked: 26 + 8 },
+      { employees: 2, present: 1, absent: 0, unmarked: 30 + 9 },
     );
-    assert.equal(register.summary.workingDays, 26 + 9);
+    assert.equal(register.summary.workingDays, 30 + 10);
   } finally {
     User.findOne = originalUserFind;
     Location.findOne = originalLocationFind;
     Employee.find = originalEmployeeFind;
     Attendance.find = originalAttendanceFind;
+    DocumentSettings.findOne = originalSettingsFind;
   }
 });
 

@@ -139,14 +139,14 @@ const DOCUMENTS: DocOption[] = [
 		key: 'esic_transaction_details',
 		title: 'ESIC Transaction Details',
 		formLabel: 'ESIC txn details',
-		description: 'Global monthly ESIC transaction details from Statutory PDFs — same file for every location.',
+		description: 'ESIC transaction receipt whose employer code matches this location. Either upload slot is checked.',
 		icon: <FileIcon boxSize={5} />,
 	},
 	{
 		key: 'esic_transaction_details_2',
 		title: 'ESIC Transaction Details 2',
 		formLabel: 'ESIC txn details 2',
-		description: 'Second global monthly ESIC transaction PDF from Statutory PDFs — same file for every location.',
+		description: 'Second ESIC transaction upload. The matching employer-code receipt is attached once.',
 		icon: <FileIcon boxSize={5} />,
 	},
 	{
@@ -296,12 +296,15 @@ function LocationGetAllDocumentsPage({
 					if (
 						row.docType === 'payment_confirmation_receipt'
 						|| row.docType === 'pf_provisional_challan'
-						|| row.docType === 'esic_transaction_details'
-						|| row.docType === 'esic_transaction_details_2'
 						|| row.docType === 'extra_documents'
 					) {
 						ready[row.docType] = true;
 					}
+				}
+				// Transaction slots can be swapped. Ready only when this location's ESIC employer code matches.
+				if (result.esicTransactionMatch?.ready) {
+					ready.esic_transaction_details = true;
+					ready.esic_transaction_details_2 = true;
 				}
 				const cloneCount = bankTx?.summary.exactMatch || 0;
 				if (cloneCount > 0) ready.bank_statement = true;

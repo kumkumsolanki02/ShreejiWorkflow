@@ -121,8 +121,6 @@ async function locationBreakdown(organizationId, today, fromDate, toDate) {
 	}));
 	const sitesById = new Map(sites.map((site) => [site.id, site]));
 	const notMarked = [];
-	const sunday = isSunday(today);
-
 	for (const employee of employees) {
 		const key = String(employee._id);
 		const location = locationFor(employee);
@@ -131,11 +129,11 @@ async function locationBreakdown(organizationId, today, fromDate, toDate) {
 		if (site) {
 			site.employees += 1;
 			if (status) addStatus(site.today, status);
-			else if (!sunday) site.today.notMarked += 1;
+			else site.today.notMarked += 1;
 			const month = monthByEmployee.get(key);
 			if (month) Object.keys(month).forEach((group) => { site.month[group] += month[group]; });
 		}
-		if (!status && !sunday) {
+		if (!status) {
 			notMarked.push({ id: key, name: employee.name, designation: employee.designation || '', locationName: site?.name || 'Not placed at a location' });
 		}
 	}
@@ -202,8 +200,6 @@ async function getDashboardSummary(user, options = {}) {
 		return { date, ...(countsByDate.get(date) || emptyCounts()) };
 	});
 	const todayCounts = countsByDate.get(today) || emptyCounts();
-	const todaySunday = isSunday(today);
-
 	return {
 		date: today,
 		totals: {
@@ -216,8 +212,8 @@ async function getDashboardSummary(user, options = {}) {
 		},
 		today: {
 			...todayCounts,
-			isSunday: todaySunday,
-			notMarked: todaySunday ? 0 : Math.max(activeEmployees - markedCount(todayCounts), 0),
+			isSunday: isSunday(today),
+			notMarked: Math.max(activeEmployees - markedCount(todayCounts), 0),
 		},
 		trend,
 		period: {

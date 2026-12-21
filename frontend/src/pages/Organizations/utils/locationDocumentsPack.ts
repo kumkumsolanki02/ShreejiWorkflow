@@ -365,10 +365,18 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 	const context = { locationOpNumber, locationWorkName: locationWorkName || locationName };
 
 	for (const month of months) {
+		let esicTransactionAttached = false;
 		for (const key of documents) {
 			const label = `${LABELS[key]} · ${month}`;
 			onProgress?.(label);
 			onStep?.({ key, month, status: 'processing' });
+			const isEsicTransaction = key === 'esic_transaction_details' || key === 'esic_transaction_details_2';
+			// Both cards resolve to the same matched receipt PDF. Attach that file once.
+			if (isEsicTransaction && esicTransactionAttached) {
+				downloaded += 1;
+				onStep?.({ key, month, status: 'done' });
+				continue;
+			}
 			try {
 				const blob = await builders[key](organizationId, locationId, month, context);
 				const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -388,6 +396,7 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 				// page onto A4 so print/download is not cropped at the edges.
 				await appendPdfPagesFittedToA4(merged, source);
 				downloaded += 1;
+				if (isEsicTransaction) esicTransactionAttached = true;
 				onStep?.({ key, month, status: 'done' });
 			} catch (error) {
 				if (error instanceof EmptyDocumentError) {

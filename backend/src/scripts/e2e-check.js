@@ -134,7 +134,7 @@ class Model {
     return this.employees.filter((employee) => String(employee.locationId) === String(location._id) && sameText(employee.designation, location.designation));
   }
 
-  /** Paid days per employee: present 1, half day 0.5, paid leave 1, at most 26 in each month; nothing on or after a block.
+  /** Paid days per employee: present 1, half day 0.5, paid leave 1, for every marked day in the month; nothing on or after a block.
    * `daily` is the man-day-weighted skill price across attendance days in the range (each day priced as of that date). */
   async paidDays(location, fromDate, toDate) {
     const employees = this.locationEmployees(location);
@@ -158,10 +158,10 @@ class Model {
       if (record.status === 'half_day') row.half += 1;
     }
     for (const row of byEmployee.values()) {
-      row.paid = r2([...row.months.values()].reduce((sum, days) => sum + Math.min(26, days), 0));
+      row.paid = r2([...row.months.values()].reduce((sum, days) => sum + days, 0));
       let gross = 0;
       for (const [month, days] of row.months) {
-        const capped = Math.min(26, days);
+        const capped = days;
         const wages = row.monthWages.get(month);
         if (!wages || wages.valueSum <= 0 || capped <= 0) continue;
         gross += wages.wageSum * (capped / wages.valueSum);
@@ -509,7 +509,7 @@ async function testAttendance(model, admin, orgCookies) {
     let sunday = today;
     while (new Date(`${sunday}T00:00:00Z`).getUTCDay() !== 0) sunday = shift(sunday, 1);
     const onSunday = await call('PUT', '/attendance', { cookie: admin, body: { employeeId: String(employee._id), organizationId, date: shift(sunday, -7), status: 'present' } });
-    check('Sunday cannot be marked', onSunday.status === 400, `${onSunday.status} ${onSunday.data.message}`);
+    check('Sunday can be marked', onSunday.status === 200, `${onSunday.status} ${onSunday.data.message}`);
     check('Unknown status is refused', (await call('PUT', '/attendance', { cookie: admin, body: { employeeId: String(employee._id), organizationId, date: today, status: 'late' } })).status === 400);
     check('Impossible date 2026-02-30 is refused', (await call('PUT', '/attendance', { cookie: admin, body: { employeeId: String(employee._id), organizationId, date: '2026-02-30', status: 'present' } })).status === 400);
     check('Admin must say which organization', (await call('PUT', '/attendance', { cookie: admin, body: { employeeId: String(employee._id), date: today, status: 'present' } })).status === 400);
@@ -568,17 +568,17 @@ async function testAttendance(model, admin, orgCookies) {
     const orgEmployeeView = await call('GET', `/employees/${orgEmployee._id}`, { cookie: orgCookie });
     check('Organization does not receive Aadhaar numbers', orgEmployeeView.status === 200 && !(orgEmployeeView.data.employee || orgEmployeeView.data).aadhaarNumber);
 
-    section = 'Attendance register and 26-day cap';
+    section = 'Attendance register follows the days in the month';
     const fullMonth = '2024-05';
     for (const location of model.locations.slice(0, 6)) {
       const register = await call('GET', '/attendance/register', { cookie: admin, query: { organizationId: String(location.organizationId), locationId: String(location._id), month: fullMonth, timeZone: 'Asia/Kolkata' } });
       check(`${location.name} May 2024 register answers`, register.status === 200, register.status);
       if (register.status !== 200) continue;
-      check(`${location.name}: no employee shows more than 26 days present`, register.data.rows.every((row) => row.totalPresent <= 26), register.data.rows.map((row) => row.totalPresent).join(','));
+      check(`${location.name}: present days stay within the month`, register.data.rows.every((row) => row.totalPresent <= 31), register.data.rows.map((row) => row.totalPresent).join(','));
       const expected = await model.paidDays(location, `${fullMonth}-01`, lastDay(fullMonth));
       const errors = register.data.rows.filter((row) => {
         const raw = expected.get(row.employeeId);
-        return row.totalPresent !== Math.min(26, raw.present + raw.half * 0.5);
+        return row.totalPresent !== raw.present + raw.half * 0.5;
       });
       check(`${location.name}: register totals = present + ½ half days`, errors.length === 0, errors.map((row) => row.name).join(', '));
     }
@@ -589,11 +589,11 @@ async function testAttendance(model, admin, orgCookies) {
     if (capped) {
       const pay = await call('GET', '/attendance/payroll', { cookie: admin, query: { organizationId: String(fullLocation.organizationId), locationId: String(fullLocation._id), fromDate: '2024-05-01', toDate: '2024-05-31' } });
       const line = pay.data.lines.find((item) => item.employeeId === String(capped.employee._id));
-      check(`${capped.employee.name}: 27 days present in May 2024 → paid 26`, line && line.presentDays === 27 && line.paidDays === 26, `${line?.presentDays} present, ${line?.paidDays} paid`);
+      check(`${capped.employee.name}: 27 days present in May 2024 → paid 27`, line && line.presentDays === 27 && line.paidDays === 27, `${line?.presentDays} present, ${line?.paidDays} paid`);
       const quarter = await call('GET', '/attendance/payroll', { cookie: admin, query: { organizationId: String(fullLocation.organizationId), locationId: String(fullLocation._id), fromDate: '2024-04-01', toDate: '2024-06-30' } });
       const quarterLine = quarter.data.lines.find((item) => item.employeeId === String(capped.employee._id));
       const quarterExpected = (await model.paidDays(fullLocation, '2024-04-01', '2024-06-30')).get(String(capped.employee._id)).paid;
-      check(`${capped.employee.name}: Apr–Jun 2024 payroll caps each month at 26 (${quarterExpected})`, quarterLine && near(quarterLine.paidDays, quarterExpected), quarterLine?.paidDays);
+      check(`${capped.employee.name}: Apr–Jun 2024 payroll counts each marked day (${quarterExpected})`, quarterLine && near(quarterLine.paidDays, quarterExpected), quarterLine?.paidDays);
     }
   } finally {
     for (const { employeeId, date, existing } of touched.reverse()) {
