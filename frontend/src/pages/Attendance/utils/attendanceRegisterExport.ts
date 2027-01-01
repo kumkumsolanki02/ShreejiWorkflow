@@ -44,6 +44,16 @@ function dayNumbers(register: AttendanceRegister) {
   return Array.from({ length: register.daysInMonth }, (_, index) => index + 1);
 }
 
+function dailyPresentTotals(register: AttendanceRegister, days: number[]) {
+  return days.map((_, dayIndex) => {
+    const total = register.rows.reduce((sum, row) => {
+      const mark = row.days[dayIndex];
+      return sum + (mark === 'P' ? 1 : mark === 'HD' ? 0.5 : 0);
+    }, 0);
+    return Number.isInteger(total) ? total : Number(total.toFixed(1));
+  });
+}
+
 /** `plain` leaves out the statutory form reference, PO number and contractor signature block. */
 export type RegisterExportOptions = { filePrefix?: string; plain?: boolean };
 
@@ -92,6 +102,8 @@ export async function exportRegisterPdf(register: AttendanceRegister, action: Pd
   });
   columnStyles[3 + days.length] = { cellWidth: 13, halign: 'center' };
 
+  const dayTotals = dailyPresentTotals(register, days);
+
   autoTable(document, {
     startY: 39,
     margin: { left: margin, right: margin },
@@ -106,10 +118,14 @@ export async function exportRegisterPdf(register: AttendanceRegister, action: Pd
       ]),
       [
         {
-          content: 'Total Mandays',
-          colSpan: 3 + days.length,
+          content: 'Total Attendance',
+          colSpan: 3,
           styles: { halign: 'right', fontStyle: 'bold' },
         },
+        ...dayTotals.map((count) => ({
+          content: count > 0 ? String(count) : '',
+          styles: { fontStyle: 'bold' as const, halign: 'center' as const },
+        })),
         { content: String(register.totalMandays), styles: { fontStyle: 'bold', halign: 'center' } },
       ],
     ],
@@ -191,8 +207,12 @@ export async function exportRegisterExcel(register: AttendanceRegister, { filePr
     ...row.days,
     row.totalPresent,
   ]);
+  const dayTotals = dailyPresentTotals(register, days);
   const totalRow = blankRow();
-  totalRow[1] = 'Total Mandays';
+  totalRow[0] = 'Total Attendance';
+  dayTotals.forEach((count, dayIndex) => {
+    totalRow[3 + dayIndex] = count > 0 ? count : '';
+  });
   totalRow[lastColumn] = register.totalMandays;
 
   const singleRows = [TITLE, ...(plain ? [] : [SUBTITLE]), workLine(register)].map(singleRow);
@@ -226,7 +246,7 @@ export async function exportRegisterExcel(register: AttendanceRegister, { filePr
     merge(singleRows.length + offset, 0, splitColumn - 1);
     merge(singleRows.length + offset, splitColumn, lastColumn);
   });
-  merge(totalIndex, 1, lastColumn - 1);
+  merge(totalIndex, 0, 2);
 
   await downloadWorkbook(workbook, `${fileBaseName(register, filePrefix)}.xlsx`);
 }

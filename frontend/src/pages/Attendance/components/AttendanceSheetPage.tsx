@@ -462,6 +462,54 @@ function AttendanceSheetPage({ organizationId }: AttendanceSheetPageProps) {
 									);
 								})}
 							</Box>
+							<Box as="tfoot">
+								<Box as="tr" bg="slate.50" fontWeight="700" fontSize="xs">
+									<Box
+										as="td"
+										position="sticky"
+										left={0}
+										zIndex={1}
+										bg="slate.50"
+										px={3}
+										py={2}
+										color="slate.800"
+										borderTop="2px solid"
+										borderColor="slate.200"
+									>
+										Total attendance ({rows.length} emp)
+									</Box>
+									{days.map((day) => {
+										const dayIndex = day - 1;
+										const dayTotal = rows.reduce((sum, row) => {
+											const mark = marks[row.employeeId]?.[dayIndex];
+											return sum + (mark === 'P' ? 1 : mark === 'HD' ? 0.5 : 0);
+										}, 0);
+										return (
+											<Box
+												as="td"
+												key={day}
+												p={0.5}
+												textAlign="center"
+												color={dayTotal > 0 ? 'green.700' : 'slate.400'}
+												borderTop="2px solid"
+												borderColor="slate.200"
+											>
+												{dayTotal > 0 ? dayTotal : ''}
+											</Box>
+										);
+									})}
+									<Box
+										as="td"
+										px={2}
+										textAlign="center"
+										color="green.700"
+										borderTop="2px solid"
+										borderColor="slate.200"
+									>
+										{rows.reduce((sum, row) => sum + presentTotal(marks[row.employeeId] || []), 0)}
+									</Box>
+								</Box>
+							</Box>
 						</Box>
 					</Box>
 				)}

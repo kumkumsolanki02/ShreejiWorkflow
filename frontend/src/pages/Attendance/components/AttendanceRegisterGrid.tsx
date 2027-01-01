@@ -309,6 +309,44 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
     : '—';
   const totalMarks = summary ? summary.present + summary.absent + summary.unmarked : 0;
   const markShare = (value?: number) => (totalMarks ? (value ?? 0) / totalMarks : null);
+  const fullAttendanceTotal = summary ? Number((summary.present + (summary.halfDays ?? 0) * 0.5).toFixed(2)) : 0;
+
+  const rowTotals = useMemo(() => {
+    const dayCount = register?.daysInMonth ?? 0;
+    const perDay = Array.from({ length: dayCount }, () => 0);
+    let present = 0;
+    let absent = 0;
+    let halfDays = 0;
+    let leaves = 0;
+    let workingDays = 0;
+
+    for (const row of register?.rows || []) {
+      let rowWO = 0;
+      let rowH = 0;
+      row.days.forEach((mark, dayIndex) => {
+        if (mark === 'P') perDay[dayIndex] += 1;
+        else if (mark === 'HD') {
+          perDay[dayIndex] += 0.5;
+          halfDays += 1;
+        } else if (mark === 'A') absent += 1;
+        else if (LEAVE_MARKS.has(mark)) leaves += 1;
+        else if (mark === 'WO') rowWO += 1;
+        else if (mark === 'H') rowH += 1;
+      });
+      present += row.totalPresent;
+      const countableDays = row.stats ? row.stats.workingDays + row.stats.weeklyOffs + row.stats.holidays : 0;
+      workingDays += Math.max(0, countableDays - rowWO - rowH);
+    }
+
+    return {
+      perDay: perDay.map((value) => (Number.isInteger(value) ? value : Number(value.toFixed(1)))),
+      present: Number.isInteger(present) ? present : Number(present.toFixed(2)),
+      absent,
+      halfDays,
+      leaves,
+      percentage: workingDays > 0 ? Math.round((present / workingDays) * 100) : null,
+    };
+  }, [register?.daysInMonth, register?.rows]);
 
   const dayHeaders = useMemo((): DayHeader[] => {
     if (!register) return [];
@@ -332,6 +370,7 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
         ...current.summary,
         present: current.summary.present + count(mark, 'P') - count(previous, 'P'),
         absent: current.summary.absent + count(mark, 'A') - count(previous, 'A'),
+        halfDays: (current.summary.halfDays ?? 0) + count(mark, 'HD') - count(previous, 'HD'),
         unmarked: current.summary.unmarked - (previous === '' && mark !== '' ? 1 : 0) + (previous !== '' && mark === '' ? 1 : 0),
       },
       rows: current.rows.map((row) => {
@@ -617,7 +656,9 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
         <HStack justify="space-between" flexWrap="wrap" px={{ base: 3, md: 4 }} py={2.5} fontSize="xs" color="slate.500">
           <HStack spacing={3} flexWrap="wrap">
             <Text>
-              {pagination?.total ?? visibleRows.length} of {summary?.employees ?? 0} employees · {isEditing
+              {pagination?.total ?? visibleRows.length} of {summary?.employees ?? 0} employees · Total attendance:{' '}
+              <Text as="span" fontWeight="700" color="green.700">{fullAttendanceTotal}</Text>
+              {' '}· {isEditing
                 ? editBrush === 'toggle'
                   ? 'Click a cell to switch Present / Absent'
                   : `Click a cell to mark it ${ATTENDANCE_STATUS_META[editBrush].label}`
@@ -745,6 +786,67 @@ function AttendanceRegisterGrid({ organizationId, locationId, readOnly = false }
                     onFillRow={handleFillRow}
                   />
                 ))}
+              </Box>
+              <Box as="tfoot">
+                <Box as="tr" bg="slate.50" fontWeight="700" fontSize="xs">
+                  <Box
+                    as="td"
+                    colSpan={2}
+                    {...stickyCell(0, STICKY_SERIAL_WIDTH + STICKY_NAME_WIDTH)}
+                    px={3}
+                    py={2}
+                    color="slate.800"
+                    borderTop="2px solid"
+                    borderRight="1px solid"
+                    borderColor="slate.200"
+                  >
+                    {pagination && pagination.totalPages > 1 ? 'Page total attendance' : 'Total attendance'}
+                  </Box>
+                  <Box
+                    as="td"
+                    px={3}
+                    py={2}
+                    color="slate.500"
+                    borderTop="2px solid"
+                    borderColor="slate.200"
+                  >
+                    {visibleRows.length} emp
+                  </Box>
+                  {dayHeaders.map((header, dayIndex) => {
+                    const count = rowTotals.perDay[dayIndex] ?? 0;
+                    const isElapsed = dayIndex < lastEditableDay;
+                    return (
+                      <Box
+                        as="td"
+                        key={header.day}
+                        px={0.5}
+                        py={2}
+                        textAlign="center"
+                        color={count > 0 ? 'green.700' : 'slate.400'}
+                        borderTop="2px solid"
+                        borderColor="slate.200"
+                        bg={header.isToday ? 'brand.50' : header.isSunday ? 'orange.50' : undefined}
+                      >
+                        {isElapsed || count > 0 ? count : ''}
+                      </Box>
+                    );
+                  })}
+                  <Box as="td" px={3} py={2} textAlign="center" color="green.700" borderTop="2px solid" borderLeft="1px solid" borderColor="slate.200">
+                    {rowTotals.present}
+                  </Box>
+                  <Box as="td" px={3} py={2} textAlign="center" color="red.600" borderTop="2px solid" borderColor="slate.200">
+                    {rowTotals.absent}
+                  </Box>
+                  <Box as="td" px={3} py={2} textAlign="center" color="teal.700" borderTop="2px solid" borderColor="slate.200">
+                    {rowTotals.halfDays}
+                  </Box>
+                  <Box as="td" px={3} py={2} textAlign="center" color="purple.700" borderTop="2px solid" borderColor="slate.200">
+                    {rowTotals.leaves}
+                  </Box>
+                  <Box as="td" px={3} py={2} textAlign="center" color="blue.600" borderTop="2px solid" borderColor="slate.200">
+                    {rowTotals.percentage === null ? '—' : `${rowTotals.percentage}%`}
+                  </Box>
+                </Box>
               </Box>
             </Box>
           </Box>
