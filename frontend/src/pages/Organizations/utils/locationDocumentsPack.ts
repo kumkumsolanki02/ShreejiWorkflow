@@ -148,6 +148,7 @@ async function invoiceBlob(organizationId: string, locationId: string, month: st
 		loaNumber: setup.loaNumber || setup.defaultLoaNumber,
 		loaDate: setup.loaDate,
 		sapPo: setup.sapPo || setup.defaultSapPo,
+		locationEmployeeId: setup.locationEmployeeId || '',
 		billToNote: setup.billToNote,
 		gstLabel: setup.gstLabel,
 		gstRate: setup.gstRate,

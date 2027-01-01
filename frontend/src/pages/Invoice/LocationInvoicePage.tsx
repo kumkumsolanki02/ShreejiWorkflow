@@ -1,4 +1,4 @@
-﻿import { CalendarIcon, CheckCircleIcon, DeleteIcon, DownloadIcon, EditIcon, InfoOutlineIcon, ViewIcon } from '@chakra-ui/icons';
+import { CalendarIcon, CheckCircleIcon, DeleteIcon, DownloadIcon, EditIcon, InfoOutlineIcon, ViewIcon } from '@chakra-ui/icons';
 import {
 	Alert,
 	AlertIcon,
@@ -194,6 +194,7 @@ function LocationInvoicePage({ organizationId, locationId }: LocationInvoicePage
 			loaNumber: setup.loaNumber || setup.defaultLoaNumber,
 			loaDate: setup.loaDate,
 			sapPo: setup.sapPo || setup.defaultSapPo,
+			locationEmployeeId: setup.locationEmployeeId || '',
 			billToNote: setup.billToNote,
 			gstLabel: setup.gstLabel,
 			gstRate: setup.gstRate,

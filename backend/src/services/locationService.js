@@ -23,6 +23,7 @@ function publicLocation(location) {
 		organizationId: String(value.organizationId?._id || value.organizationId),
 		workName: locationWorkName(value) || value.workName || '',
 		opNumber: value.opNumber || '',
+		employeeId: value.employeeId || '',
 		name: value.name,
 		address: value.address || '',
 		loaReference: value.loaReference || '',
@@ -121,6 +122,7 @@ function fieldsFromPosts(posts) {
 function validateSiteFields(input = {}, { partial = false } = {}) {
 	const fields = {};
 	const opNumber = typeof input.opNumber === 'string' ? input.opNumber.trim() : '';
+	const employeeId = typeof input.employeeId === 'string' ? input.employeeId.trim() : '';
 	const name = typeof input.name === 'string' ? input.name.trim() : '';
 	const address = typeof input.address === 'string' ? input.address.trim() : '';
 	const loaReference = typeof input.loaReference === 'string' ? input.loaReference.trim() : '';
@@ -128,6 +130,7 @@ function validateSiteFields(input = {}, { partial = false } = {}) {
 
 	for (const [key, value, maxLength, label] of [
 		['opNumber', opNumber, 50, 'OP number'],
+		['employeeId', employeeId, 50, 'Employee ID'],
 		['name', name, 500, 'Location'],
 		['address', address, 500, 'Address'],
 		['loaReference', loaReference, 200, 'LOA / work order reference'],

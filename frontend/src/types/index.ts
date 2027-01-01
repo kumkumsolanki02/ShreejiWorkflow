@@ -30,6 +30,7 @@ export type OrganizationLocation = {
   id: string;
   workName: string;
   opNumber: string;
+  employeeId?: string;
   name: string;
   address: string;
   loaReference?: string;

@@ -3,6 +3,7 @@ import type { OrganizationLocation } from '../types';
 
 export type CreateLocationInput = {
 	opNumber: string;
+	employeeId?: string;
 	loaReference: string;
 	name: string;
 	address: string;

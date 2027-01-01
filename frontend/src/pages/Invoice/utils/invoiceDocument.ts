@@ -15,6 +15,7 @@ export type InvoiceDocument = InvoiceTotals & {
 	loaNumber: string;
 	loaDate: string;
 	sapPo: string;
+	locationEmployeeId?: string;
 	billToNote: string;
 	gstLabel: string;
 	gstRate: number;

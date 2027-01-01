@@ -188,10 +188,17 @@ async function drawInvoicePdfPage(
 		maxHeight,
 		lines: titleLine ? [{ text: titleLine, fontSize: Math.max(7, 9 * scale) }] : [],
 	});
+	const employeeId = (invoice.locationEmployeeId || '').trim();
+	if (employeeId) {
+		doc.setFont('helvetica', 'bold');
+		doc.setFontSize(Math.max(7.5, 9.5 * scale));
+		doc.text(`Employee ID: ${employeeId}`, margin, y + Math.max(2, 3 * scale));
+	}
 	if (invoice.billToNote) {
 		doc.setFont('helvetica', 'bold');
 		doc.setFontSize(Math.max(7.5, 10 * scale));
-		doc.text(invoice.billToNote, margin, Math.min(signBottom, y + Math.max(16, 24 * scale)));
+		const noteY = Math.min(signBottom, y + Math.max(16, 24 * scale));
+		doc.text(invoice.billToNote, margin, employeeId ? Math.max(noteY, y + Math.max(8, 10 * scale)) : noteY);
 	}
 
 	return doc.getNumberOfPages() <= 1;
@@ -333,6 +340,10 @@ export async function exportInvoiceExcel(invoice: InvoiceDocument) {
 		const fitted = fitInto(signature, 140, 90);
 		const imageId = workbook.addImage({ base64: signature.dataUrl, extension: signature.format });
 		sheet.addImage(imageId, { tl: { col: 4.2, row: signRows[0].number - 1 + 0.1 }, ext: fitted, editAs: 'oneCell' });
+	}
+	const excelEmployeeId = (invoice.locationEmployeeId || '').trim();
+	if (excelEmployeeId) {
+		Object.assign(signRows[0].getCell(1), { value: `Employee ID: ${excelEmployeeId}`, font: font(9.5, { bold: true }) });
 	}
 	if (invoice.billToNote) {
 		Object.assign(signRows[2].getCell(1), { value: invoice.billToNote, font: font(10, { bold: true }) });

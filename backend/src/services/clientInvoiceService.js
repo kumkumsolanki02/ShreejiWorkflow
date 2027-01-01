@@ -473,6 +473,7 @@ function publicSetup(setup, location, settings, orgAddress = '') {
     defaultWorkTitle: workTitleDefault(location, orgAddress),
     defaultLoaNumber: location.loaReference || '',
     defaultSapPo: location.opNumber || '',
+    locationEmployeeId: location.employeeId || '',
   };
 }
 

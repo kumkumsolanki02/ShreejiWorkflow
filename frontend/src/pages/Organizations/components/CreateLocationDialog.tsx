@@ -41,6 +41,7 @@ function sameName(left: string, right: string) {
 
 function CreateLocationDialog({ isOpen, isSaving, location, organization, onClose, onSave }: CreateLocationDialogProps) {
 	const [opNumber, setOpNumber] = useState('');
+	const [employeeId, setEmployeeId] = useState('');
 	const [loaReference, setLoaReference] = useState('');
 	const [status, setStatus] = useState<OrganizationLocation['status']>('active');
 	const [selectedWorkNames, setSelectedWorkNames] = useState<string[]>([]);
@@ -76,6 +77,7 @@ function CreateLocationDialog({ isOpen, isSaving, location, organization, onClos
 	useEffect(() => {
 		if (!isOpen) return;
 		setOpNumber(location?.opNumber || '');
+		setEmployeeId(location?.employeeId || '');
 		setLoaReference(location?.loaReference || '');
 		setStatus(location?.status || 'active');
 		setFormError('');
@@ -120,6 +122,7 @@ function CreateLocationDialog({ isOpen, isSaving, location, organization, onClos
 		setFormError('');
 		if (await onSave({
 			opNumber: opNumber.trim(),
+			employeeId: employeeId.trim(),
 			loaReference: loaReference.trim(),
 			name: organizationAddress,
 			address: organizationAddress,
@@ -175,6 +178,14 @@ function CreateLocationDialog({ isOpen, isSaving, location, organization, onClos
 										onChange={(event) => setOpNumber(event.target.value)}
 										placeholder="5200076637"
 										helperText="Printed on the wage register and invoice (SAP PO)."
+									/>
+									<FormInput
+										label="Employee ID"
+										maxLength={50}
+										value={employeeId}
+										onChange={(event) => setEmployeeId(event.target.value)}
+										placeholder="EMP-001"
+										helperText="Printed at the bottom-left below the client invoice table."
 									/>
 									<FormInput
 										label="LOA / GeM contract reference"

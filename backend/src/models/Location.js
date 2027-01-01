@@ -22,6 +22,7 @@ const locationSchema = new mongoose.Schema(
 		organizationId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
 		workName: { type: String, required: true, trim: true, maxlength: 500 },
 		opNumber: { type: String, trim: true, maxlength: 50, default: '' },
+		employeeId: { type: String, trim: true, maxlength: 50, default: '' },
 		name: { type: String, required: true, trim: true, maxlength: 500 },
 		address: { type: String, trim: true, maxlength: 500, default: '' },
 		loaReference: { type: String, trim: true, maxlength: 200, default: '' },

@@ -97,9 +97,10 @@ export type InvoiceSetup = {
 	defaultWorkTitle: string;
 	defaultLoaNumber: string;
 	defaultSapPo: string;
+	locationEmployeeId?: string;
 };
 
-export type InvoiceSetupInput = Omit<InvoiceSetup, 'saved' | 'defaultLabourQty' | 'defaultVendorCode' | 'defaultWorkTitle' | 'defaultLoaNumber' | 'defaultSapPo' | 'chargeHistory'>;
+export type InvoiceSetupInput = Omit<InvoiceSetup, 'saved' | 'defaultLabourQty' | 'defaultVendorCode' | 'defaultWorkTitle' | 'defaultLoaNumber' | 'defaultSapPo' | 'locationEmployeeId' | 'chargeHistory'>;
 
 export type InvoiceComponent = '' | 'wage' | 'epf' | 'esic' | 'bonus' | 'contractorProfit' | 'overhead' | 'service';
 
