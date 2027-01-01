@@ -102,8 +102,64 @@ export type LocationDocumentsPackResult = {
 	fileName: string;
 };
 
-function slug(text: string) {
-	return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'location';
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function cleanFilePart(text: string, maxLen = 60) {
+	return text.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, maxLen);
+}
+
+function titleCaseWords(text: string) {
+	return text
+		.trim()
+		.split(/\s+/)
+		.filter(Boolean)
+		.map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+		.join('_');
+}
+
+function extractWorkType(workName: string) {
+	const cleaned = workName
+		.replace(/\bAMC\s+CONTRACT\s+FOR\b/gi, '')
+		.replace(/\bCONTRACT\s+FOR\b/gi, '')
+		.replace(/\bFOR\b/gi, '')
+		.replace(/\b(WORK|WORKS|SERVICE|SERVICES)\b/gi, '')
+		.replace(/[^A-Za-z0-9\s]+/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+	return titleCaseWords(cleaned) || cleanFilePart(workName, 40) || 'Work';
+}
+
+function extractOrganizationLocation(organizationName: string, fallback = '') {
+	const name = organizationName.replace(/\s+/g, ' ').trim();
+	const afterLtd = /(?:LTD|LIMITED|PVT|INC|CORP|CORPORATION|COMPANY|CO)\.?\s+([A-Za-z][A-Za-z\s-]{1,40})$/i.exec(name);
+	if (afterLtd?.[1]) return titleCaseWords(afterLtd[1]);
+	const afterComma = /,\s*([A-Za-z][A-Za-z\s-]{1,40})$/.exec(name);
+	if (afterComma?.[1]) return titleCaseWords(afterComma[1]);
+	const words = name.replace(/[^A-Za-z0-9\s-]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+	if (words.length > 0) return titleCaseWords(words[words.length - 1]);
+	return titleCaseWords(fallback.replace(/[^A-Za-z0-9\s-]+/g, ' ')) || 'Location';
+}
+
+function formatPackMonth(month: string) {
+	const [year, num] = month.split('-').map(Number);
+	if (!year || !num || num < 1 || num > 12) return cleanFilePart(month, 20);
+	return `${MONTH_NAMES[num - 1]}_${year}`;
+}
+
+function buildPackFileName(
+	invoiceNumber: string,
+	workName: string,
+	organizationName: string,
+	locationFallback: string,
+	months: string[],
+) {
+	const rawInv = cleanFilePart(invoiceNumber).replace(/^amc-?/i, '');
+	const workPart = extractWorkType(workName);
+	const locPart = extractOrganizationLocation(organizationName, locationFallback);
+	const periodPart = months.length === 1
+		? formatPackMonth(months[0])
+		: `${formatPackMonth(months[0])}_to_${formatPackMonth(months[months.length - 1])}`;
+	return `${['AMC', rawInv, workPart, locPart, periodPart].filter(Boolean).join('_')}.pdf`;
 }
 
 async function blobOrThrow(value: Blob | void, label: string): Promise<Blob> {
@@ -123,7 +179,12 @@ async function wageBlob(organizationId: string, locationId: string, month: strin
 	return blobOrThrow(await exportWageRegisterPdf(register, 'blob'), 'wage register');
 }
 
-async function invoiceBlob(organizationId: string, locationId: string, month: string) {
+async function invoiceBlob(
+	organizationId: string,
+	locationId: string,
+	month: string,
+	context: PackContext,
+) {
 	const preview = await getInvoicePreview(organizationId, locationId, month);
 	const { setup, settings, period } = preview;
 	let invoice = preview.invoice;
@@ -136,6 +197,7 @@ async function invoiceBlob(organizationId: string, locationId: string, month: st
 			items: preview.items,
 		});
 	}
+	if (invoice.invoiceNumber) context.onInvoiceNumber?.(invoice.invoiceNumber);
 	const exportDocument = {
 		settings,
 		period,
@@ -217,7 +279,7 @@ async function coverLetterBlob(
 	organizationId: string,
 	locationId: string,
 	month: string,
-	context: { locationOpNumber?: string; locationWorkName?: string },
+	context: PackContext,
 ) {
 	const [preview, organization] = await Promise.all([
 		getInvoicePreview(organizationId, locationId, month),
@@ -234,6 +296,7 @@ async function coverLetterBlob(
 			items: preview.items,
 		});
 	}
+	if (invoice.invoiceNumber) context.onInvoiceNumber?.(invoice.invoiceNumber);
 	const partyAddress = organizationPartyAddress(organization);
 	if (!partyAddress) throw new EmptyDocumentError('Add the organization address to print the cover letter.');
 	// Subject / intro / undertaking package use location work name (not the postal address).
@@ -262,11 +325,17 @@ async function coverLetterBlob(
 	);
 }
 
+type PackContext = {
+	locationOpNumber?: string;
+	locationWorkName?: string;
+	onInvoiceNumber?: (invoiceNumber: string) => void;
+};
+
 type PackBuilder = (
 	organizationId: string,
 	locationId: string,
 	month: string,
-	context: { locationOpNumber?: string; locationWorkName?: string },
+	context: PackContext,
 ) => Promise<Blob>;
 
 const builders: Record<PackDocumentKey, PackBuilder> = {
@@ -275,7 +344,7 @@ const builders: Record<PackDocumentKey, PackBuilder> = {
 	),
 	attendance: (organizationId, locationId, month) => attendanceBlob(organizationId, locationId, month),
 	wage_register: (organizationId, locationId, month) => wageBlob(organizationId, locationId, month),
-	invoice: (organizationId, locationId, month) => invoiceBlob(organizationId, locationId, month),
+	invoice: (organizationId, locationId, month, context) => invoiceBlob(organizationId, locationId, month, context),
 	e_invoice: (organizationId, locationId, month) => (
 		statutoryBlob(organizationId, locationId, month, 'e_invoice', 'E-Invoice')
 	),
@@ -338,7 +407,15 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 	const merged = await PDFDocument.create();
 	const skipped: string[] = [];
 	let downloaded = 0;
-	const context = { locationOpNumber, locationWorkName: locationWorkName || locationName };
+	const organizationPromise = getOrganization(organizationId).catch(() => null);
+	let invoiceNumber = '';
+	const context: PackContext = {
+		locationOpNumber,
+		locationWorkName: locationWorkName || locationName,
+		onInvoiceNumber: (value) => {
+			if (value.trim()) invoiceNumber = value.trim();
+		},
+	};
 
 	for (const month of months) {
 		let esicTransactionAttached = false;
@@ -389,9 +466,24 @@ export async function downloadLocationDocumentsPack(input: LocationDocumentsPack
 		return { downloaded: 0, skipped, fileName: '' };
 	}
 
-	const site = slug(locationName || 'location');
-	const period = months.length === 1 ? months[0] : `${months[0]}_to_${months[months.length - 1]}`;
-	const fileName = `documents-${site}-${period}.pdf`;
+	if (!invoiceNumber && months.length > 0) {
+		try {
+			const preview = await getInvoicePreview(organizationId, locationId, months[months.length - 1]);
+			invoiceNumber = (preview.invoice?.invoiceNumber || preview.suggested?.invoiceNumber || '').trim();
+		} catch {
+			// Fall back to AMC-<location>-<month-year>.pdf if preview is unavailable.
+		}
+	}
+
+	const organization = await organizationPromise;
+	const organizationName = organization?.organizationName || organization?.name || '';
+	const fileName = buildPackFileName(
+		invoiceNumber,
+		locationWorkName || locationName || '',
+		organizationName,
+		locationName || 'Location',
+		months,
+	);
 	onProgress?.(action === 'print' ? 'Opening print…' : 'Merging PDF…');
 	const bytes = await merged.save({
 		useObjectStreams: true,
