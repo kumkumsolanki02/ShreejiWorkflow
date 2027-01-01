@@ -23,6 +23,7 @@ export type PackDocumentKey =
 	| 'cover_letter'
 	| 'attendance'
 	| 'invoice'
+	| 'e_invoice'
 	| 'wage_register'
 	| 'bank_statement'
 	| 'epf_ecr'
@@ -38,6 +39,7 @@ export const DEFAULT_PACK_DOCUMENT_ORDER: PackDocumentKey[] = [
 	'cover_letter',
 	'attendance',
 	'invoice',
+	'e_invoice',
 	'wage_register',
 	'bank_statement',
 	'epf_ecr',
@@ -273,6 +275,9 @@ const builders: Record<PackDocumentKey, PackBuilder> = {
 	attendance: (organizationId, locationId, month) => attendanceBlob(organizationId, locationId, month),
 	wage_register: (organizationId, locationId, month) => wageBlob(organizationId, locationId, month),
 	invoice: (organizationId, locationId, month) => invoiceBlob(organizationId, locationId, month),
+	e_invoice: (organizationId, locationId, month) => (
+		statutoryBlob(organizationId, locationId, month, 'e_invoice', 'E-Invoice')
+	),
 	bank_statement: (organizationId, locationId, month) => (
 		bankStatementBlob(organizationId, locationId, month)
 	),
@@ -303,6 +308,7 @@ const LABELS: Record<PackDocumentKey, string> = {
 	cover_letter: 'Cover letter',
 	attendance: 'Attendance',
 	invoice: 'Client invoice',
+	e_invoice: 'E-Invoice',
 	wage_register: 'Wage register',
 	bank_statement: 'Bank statement',
 	epf_ecr: 'EPF ECR',

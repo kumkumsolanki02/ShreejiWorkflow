@@ -1,10 +1,12 @@
 const {
+  deleteLocationEInvoice,
   deleteStatutorySource,
   distributeStatutoryDocuments,
   getStatutoryDocumentFile,
   getStatutorySourceFile,
   listBankStatementTransactions,
   listStatutoryDocuments,
+  uploadLocationEInvoice,
 } = require('../services/statutoryDocumentService');
 const { generateLocationBankStatementClonePdf } = require('../services/bankStatementClonePdfService');
 const { httpError } = require('../utils/httpError');
@@ -98,6 +100,31 @@ async function downloadBankStatementClone(req, res) {
   return sendInlineFile(res, document);
 }
 
+async function uploadEInvoice(req, res) {
+  if (!req.file?.buffer) throw httpError(400, 'Upload an E-Invoice file.');
+  const document = await uploadLocationEInvoice({
+    organizationId: req.params.organizationId,
+    locationId: req.params.locationId,
+    month: req.params.month,
+    uploadedBy: req.user.id || req.user._id,
+    file: {
+      buffer: req.file.buffer,
+      originalname: req.file.originalname,
+      mimetype: req.file.mimetype,
+    },
+  });
+  res.status(201).json({ document });
+}
+
+async function removeEInvoice(req, res) {
+  const result = await deleteLocationEInvoice({
+    organizationId: req.params.organizationId,
+    locationId: req.params.locationId,
+    month: req.params.month,
+  });
+  res.json(result);
+}
+
 module.exports = {
   distribute,
   list,
@@ -106,4 +133,6 @@ module.exports = {
   removeSource,
   listBankTransactions,
   downloadBankStatementClone,
+  uploadEInvoice,
+  removeEInvoice,
 };

@@ -9,6 +9,7 @@ const DOC_TYPES = [
 	'esic_transaction_details',
 	'esic_transaction_details_2',
 	'extra_documents',
+	'e_invoice',
 ];
 const RETENTION_MONTHS = 5;
 

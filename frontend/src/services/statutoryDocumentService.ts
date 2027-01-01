@@ -8,7 +8,8 @@ export type StatutoryDocType =
 	| 'pf_provisional_challan'
 	| 'esic_transaction_details'
 	| 'esic_transaction_details_2'
-	| 'extra_documents';
+	| 'extra_documents'
+	| 'e_invoice';
 
 export type StatutoryLocationResult = {
 	id: string;
@@ -236,6 +237,33 @@ export async function listBankStatementTransactions(params: {
 			totalPages: 1,
 		},
 	};
+}
+
+export async function uploadLocationEInvoice(input: {
+	organizationId: string;
+	locationId: string;
+	month: string;
+	file: File;
+}): Promise<StatutoryLocationResult> {
+	const form = new FormData();
+	form.append('file', input.file);
+	const { data } = await api.post<{ document: StatutoryLocationResult }>(
+		`/statutory-documents/${input.organizationId}/${input.locationId}/${input.month}/e-invoice`,
+		form,
+		{ headers: { 'Content-Type': 'multipart/form-data' } },
+	);
+	return data.document;
+}
+
+export async function deleteLocationEInvoice(input: {
+	organizationId: string;
+	locationId: string;
+	month: string;
+}): Promise<{ id: string; fileName: string; deleted: boolean }> {
+	const { data } = await api.delete<{ id: string; fileName: string; deleted: boolean }>(
+		`/statutory-documents/${input.organizationId}/${input.locationId}/${input.month}/e-invoice`,
+	);
+	return data;
 }
 
 export async function fetchBankStatementCloneBlob(input: {

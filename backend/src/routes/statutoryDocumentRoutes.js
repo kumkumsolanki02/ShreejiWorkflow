@@ -8,7 +8,9 @@ const {
   downloadSource,
   list,
   listBankTransactions,
+  removeEInvoice,
   removeSource,
+  uploadEInvoice,
 } = require('../controllers/statutoryDocumentController');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { httpError } = require('../utils/httpError');
@@ -37,6 +39,15 @@ function parseStatutoryUpload(req, res, next) {
   });
 }
 
+function parseSingleStatutoryUpload(req, res, next) {
+  uploadStatutory.single('file')(req, res, (error) => {
+    if (!error) return next();
+    if (error.statusCode) return next(error);
+    if (error.code === 'LIMIT_FILE_SIZE') return next(httpError(413, 'The file must be 25 MB or smaller.'));
+    return next(httpError(400, 'Unable to read the uploaded file.'));
+  });
+}
+
 function requireDatabase(req, res, next) {
   if (mongoose.connection.readyState !== 1) {
     return next(httpError(503, 'The database is not available.'));
@@ -51,6 +62,8 @@ router.post('/distribute', parseStatutoryUpload, distribute);
 router.get('/sources/:sourceId/file', downloadSource);
 router.delete('/sources/:sourceId', removeSource);
 router.get('/:organizationId/:locationId/:month/bank-statement-clone/file', downloadBankStatementClone);
+router.post('/:organizationId/:locationId/:month/e-invoice', parseSingleStatutoryUpload, uploadEInvoice);
+router.delete('/:organizationId/:locationId/:month/e-invoice', removeEInvoice);
 router.get('/:organizationId/:locationId/:month/:docType/file', download);
 
 module.exports = router;

@@ -87,6 +87,13 @@ const DOCUMENTS: DocOption[] = [
 		icon: <FileIcon boxSize={5} />,
 	},
 	{
+		key: 'e_invoice',
+		title: 'E-Invoice',
+		formLabel: 'Uploaded e-invoice',
+		description: 'Location-specific E-Invoice PDF uploaded from the E-Invoice tab for this month.',
+		icon: <FileIcon boxSize={5} />,
+	},
+	{
 		key: 'wage_register',
 		title: 'Wage register',
 		formLabel: 'Form XVII',
@@ -206,6 +213,7 @@ function LocationGetAllDocumentsPage({
 		cover_letter: true,
 		attendance: true,
 		invoice: true,
+		e_invoice: true,
 		wage_register: true,
 		bank_statement: true,
 		epf_ecr: true,
@@ -260,8 +268,9 @@ function LocationGetAllDocumentsPage({
 	useEffect(() => {
 		let cancelled = false;
 		const statutoryMonth = rangeMode === 'single' ? month : fromMonth;
+		setStatutoryReady({});
+		setBankCloneCount(0);
 		if (!statutoryMonth || !organizationId || !locationId) {
-			setStatutoryReady({});
 			return undefined;
 		}
 		void Promise.all([
@@ -279,16 +288,20 @@ function LocationGetAllDocumentsPage({
 					esic_transaction_details: false,
 					esic_transaction_details_2: false,
 					extra_documents: false,
+					e_invoice: false,
 				};
 				for (const row of result.documents) {
-					ready[row.docType] = true;
+					if (row.month === statutoryMonth) ready[row.docType] = true;
 				}
 				// Global docs are stored as month sources (not per-location splits).
 				for (const row of result.sources) {
 					if (
-						row.docType === 'payment_confirmation_receipt'
-						|| row.docType === 'pf_provisional_challan'
-						|| row.docType === 'extra_documents'
+						row.month === statutoryMonth
+						&& (
+							row.docType === 'payment_confirmation_receipt'
+							|| row.docType === 'pf_provisional_challan'
+							|| row.docType === 'extra_documents'
+						)
 					) {
 						ready[row.docType] = true;
 					}
@@ -422,7 +435,7 @@ function LocationGetAllDocumentsPage({
 			<ContentCard
 				icon={<FolderIcon boxSize={5} />}
 				title="Get all documents"
-				subtitle="Cover letter, attendance, invoice, wage register, bank statement, EPF ECR and ESIC for this location"
+				subtitle="Cover letter, attendance, invoice, e-invoice, wage register, bank statement, EPF ECR and ESIC for this location"
 				actions={(
 					<HStack spacing={2}>
 						<ActionButton
@@ -629,6 +642,7 @@ function LocationGetAllDocumentsPage({
 								|| doc.key === 'esic_transaction_details'
 								|| doc.key === 'esic_transaction_details_2'
 								|| doc.key === 'extra_documents'
+								|| doc.key === 'e_invoice'
 									? doc.key
 									: null;
 							const isStatutory = statutoryKey !== null;

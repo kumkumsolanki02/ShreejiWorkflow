@@ -13,6 +13,7 @@ const DOC_LABELS: Record<PackDocumentKey, { title: string; formLabel: string }> 
 	cover_letter: { title: 'Cover letter', formLabel: 'RA bill letter' },
 	attendance: { title: 'Attendance register', formLabel: 'Form XVI' },
 	invoice: { title: 'Client invoice', formLabel: 'Tax invoice' },
+	e_invoice: { title: 'E-Invoice', formLabel: 'Uploaded e-invoice' },
 	wage_register: { title: 'Wage register', formLabel: 'Form XVII' },
 	bank_statement: { title: 'Bank statement', formLabel: 'E-payment pages' },
 	epf_ecr: { title: 'EPF ECR', formLabel: 'EPFO return pages' },

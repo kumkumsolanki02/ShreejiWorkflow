@@ -49,7 +49,7 @@ const esicEmployerTextCache = new Map();
  */
 const REMATCH_ALL_SOURCE_TYPES = new Set(['esic', 'epf_ecr']);
 const RETENTION_MONTHS = LocationStatutoryDocument.RETENTION_MONTHS;
-const DOC_TYPE_LABEL = 'bank_statement, epf_ecr, esic, payment_confirmation_receipt, pf_provisional_challan, esic_transaction_details, esic_transaction_details_2, or extra_documents';
+const DOC_TYPE_LABEL = 'bank_statement, epf_ecr, esic, payment_confirmation_receipt, pf_provisional_challan, esic_transaction_details, esic_transaction_details_2, extra_documents, or e_invoice';
 const HIGHLIGHT_YELLOW = rgb(1, 0.92, 0.2);
 const MIN_PAGE_TEXT_CHARS = 20;
 /** Standard A4 landscape (PDF points) — bank statements print correctly at this size. */
@@ -3225,6 +3225,99 @@ async function reprocessStatutoryDocuments({ month, docType, password = '', uplo
   });
 }
 
+async function uploadLocationEInvoice({ organizationId, locationId, month, file, uploadedBy } = {}) {
+  if (!mongoose.isValidObjectId(organizationId) || !mongoose.isValidObjectId(locationId)) {
+    throw httpError(400, 'Select a valid organization and location.');
+  }
+  if (!/^\d{4}-\d{2}$/.test(String(month || ''))) {
+    throw httpError(400, 'Choose a valid month (YYYY-MM).');
+  }
+  if (!file?.buffer?.length) {
+    throw httpError(400, 'Upload an E-Invoice file.');
+  }
+
+  const location = await Location.findOne({ _id: locationId, organizationId })
+    .select('_id name workName opNumber')
+    .lean();
+  if (!location) {
+    throw httpError(404, 'Location not found for this organization.');
+  }
+
+  const fileName = String(file.originalname || 'e-invoice.pdf').trim().slice(0, 255) || 'e-invoice.pdf';
+  const mimeType = contentTypeForUpload(fileName, file.mimetype);
+  let pageCount = 1;
+  if (isPdfUpload(file)) {
+    try {
+      const pdfDoc = await PDFDocument.load(file.buffer, { ignoreEncryption: true });
+      pageCount = pdfDoc.getPageCount() || 1;
+    } catch {
+      pageCount = 1;
+    }
+  }
+
+  const existing = await LocationStatutoryDocument.findOne({
+    organizationId,
+    locationId,
+    month,
+    docType: 'e_invoice',
+  }).select('_id cloudinaryPublicId cloudinaryResourceType');
+  if (existing) await deleteStoredPdf(existing);
+
+  const safeBase = fileName.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 60) || 'e-invoice';
+  const stored = await storeStatutoryBuffer(file.buffer, {
+    publicId: `${STATUTORY_FOLDER}/e-invoice/${organizationId}/${locationId}/${month}_${Date.now()}_${safeBase}`,
+    fileName,
+    mimeType,
+  });
+
+  const expiresAt = addMonths(new Date(), RETENTION_MONTHS);
+  const saved = await LocationStatutoryDocument.findOneAndUpdate(
+    { organizationId, locationId, month, docType: 'e_invoice' },
+    {
+      $set: {
+        fileName,
+        mimeType,
+        size: stored.size,
+        file: stored.file,
+        cloudinaryPublicId: stored.cloudinaryPublicId,
+        cloudinaryUrl: stored.cloudinaryUrl,
+        expiresAt,
+        pageCount,
+        pageNumbers: Array.from({ length: pageCount }, (_, index) => index + 1),
+        matchedEmployeeIds: [],
+        matchedEmployeeCount: 0,
+        sourceFileNames: [fileName],
+        uploadedBy,
+      },
+    },
+    { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true },
+  ).select('-file').lean();
+
+  const locationMap = new Map([[String(location._id), location]]);
+  return mapLocationRow(saved, locationMap);
+}
+
+async function deleteLocationEInvoice({ organizationId, locationId, month } = {}) {
+  if (!mongoose.isValidObjectId(organizationId) || !mongoose.isValidObjectId(locationId)) {
+    throw httpError(400, 'Select a valid organization and location.');
+  }
+  if (!/^\d{4}-\d{2}$/.test(String(month || ''))) {
+    throw httpError(400, 'Choose a valid month (YYYY-MM).');
+  }
+
+  const existing = await LocationStatutoryDocument.findOne({
+    organizationId,
+    locationId,
+    month,
+    docType: 'e_invoice',
+  }).select('_id fileName cloudinaryPublicId cloudinaryResourceType');
+  if (!existing) throw httpError(404, 'No E-Invoice found for this location and month.');
+
+  await deleteStoredPdf(existing);
+  await LocationStatutoryDocument.deleteOne({ _id: existing._id });
+  return { id: String(existing._id), fileName: existing.fileName || '', deleted: true };
+}
+
 module.exports = {
   DOC_TYPES,
   GLOBAL_DOC_TYPES,
@@ -3232,6 +3325,8 @@ module.exports = {
   RETENTION_MONTHS,
   distributeStatutoryDocuments,
   reprocessStatutoryDocuments,
+  uploadLocationEInvoice,
+  deleteLocationEInvoice,
   listStatutoryDocuments,
   listBankStatementTransactions,
   getStatutoryDocumentFile,
