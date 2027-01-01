@@ -84,7 +84,7 @@ export function computeTotals(items: InvoiceItem[], gstRate: number): InvoiceTot
 	// Worked in paise so an exact half paisa (e.g. 18% of 454599.25 = 81827.865) rounds up instead of drifting down.
 	const gstAmount = Math.round((Math.round(serviceTotal * 100) * gstRate) / 100) / 100;
 	return {
-		serviceQty: round(service.filter((item) => isLabourQty(item, itemised)).reduce((sum, item) => sum + item.qty, 0), 3),
+		serviceQty: round(service.filter((item) => isLabourQty(item, itemised)).reduce((sum, item) => sum + item.qty, 0), 2),
 		serviceTotal,
 		supplyTotal,
 		grandTotal,

@@ -103,9 +103,9 @@ function InvoiceMonthEditor({ periodLabel, draft, isSaved, onChange, onItemChang
 								<Input {...cellField} aria-label="Unit" maxLength={20} value={item.unit} onChange={(event) => onItemChange(index, { unit: event.target.value })} />
 							)}
 							{item.component ? (
-								<Text textAlign="center" fontSize="sm" fontWeight="600" color="slate.700" title="From attendance — press Refill from attendance to update">{quantity(item.qty, item.qtyDecimals ?? 3)}</Text>
+								<Text textAlign="center" fontSize="sm" fontWeight="600" color="slate.700" title="From attendance — press Refill from attendance to update">{quantity(item.qty, item.qtyDecimals ?? 2)}</Text>
 							) : (
-								<Input {...cellField} aria-label="Quantity" type="number" min={0} step="0.001" value={item.qty} onChange={(event) => onItemChange(index, { qty: Number(event.target.value) || 0 })} />
+								<Input {...cellField} aria-label="Quantity" type="number" min={0} step="0.01" value={item.qty} onChange={(event) => onItemChange(index, { qty: Number(event.target.value) || 0 })} />
 							)}
 							{isFixedRate(item) ? (
 								<Input {...cellField} aria-label="Rate" type="number" min={0} step="0.001" value={item.rate} onChange={(event) => onItemChange(index, { rate: Number(event.target.value) || 0 })} />
