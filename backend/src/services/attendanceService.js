@@ -10,6 +10,7 @@ const { canMarkAttendanceOn, countsAttendanceOn, hasJoinedBy } = require('../uti
 const { httpError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/validation');
 const { employeeDesignationMongoFilter } = require('../utils/locationPosts');
+const { compareBySkillCategory, skillCategoryRank } = require('../utils/skillCategoryOrder');
 const {
   extractRowsFromFile,
   extractSheetSource,
@@ -99,9 +100,11 @@ async function listAttendance(user, options = {}) {
     Attendance.find(attendanceFilter).lean(),
   ]);
   const recordsByEmployee = new Map(records.map((record) => [String(record.employeeId), record]));
-  const visibleEmployees = employees.filter((employee) => (
-    canMarkAttendanceOn(employee, date) || recordsByEmployee.has(String(employee._id))
-  ));
+  const visibleEmployees = employees
+    .filter((employee) => (
+      canMarkAttendanceOn(employee, date) || recordsByEmployee.has(String(employee._id))
+    ))
+    .sort(compareBySkillCategory);
 
   return {
     date,
@@ -274,10 +277,11 @@ async function getLocationEmployees(locationId, organizationId) {
   if (!locationId) throw httpError(400, 'A valid location id is required.');
   const locationEmployeeIds = await getLocationEmployeeIds(locationId, organizationId);
   if (!locationEmployeeIds) throw httpError(400, 'A valid location id is required.');
-  return Employee.find({
+  const employees = await Employee.find({
     organizationId,
     _id: { $in: locationEmployeeIds },
   }).sort({ name: 1, _id: 1 }).lean();
+  return [...employees].sort(compareBySkillCategory);
 }
 
 function publicEmployee(employee) {
@@ -733,7 +737,8 @@ async function getAttendanceRegister(user, input = {}) {
     workingDays: totals.workingDays,
     attendancePercentage: totals.workingDays > 0 ? Math.round((attended / totals.workingDays) * 10000) / 100 : 0,
   };
-  const categories = [...new Set(allRows.map((row) => row.skillCategory).filter(Boolean))].sort();
+  const categories = [...new Set(allRows.map((row) => row.skillCategory).filter(Boolean))]
+    .sort((left, right) => (skillCategoryRank(left) - skillCategoryRank(right)) || left.localeCompare(right));
 
   const search = typeof input.search === 'string' ? input.search.trim().slice(0, 100).toLowerCase() : '';
   const category = typeof input.category === 'string' && input.category !== 'all' ? input.category : '';

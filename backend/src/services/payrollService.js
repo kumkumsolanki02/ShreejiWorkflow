@@ -10,6 +10,7 @@ const { applyAreaClass } = require('../utils/areaClass');
 const { httpError } = require('../utils/httpError');
 const { escapeRegex } = require('../utils/validation');
 const { employeeMatchesLocationDesignation, employeeDesignationMongoFilter } = require('../utils/locationPosts');
+const { compareBySkillCategory } = require('../utils/skillCategoryOrder');
 const { getSettingsFor } = require('./documentSettingsService');
 const { dailySalaryOn, loadSkillPayLookup } = require('./salaryService');
 
@@ -214,7 +215,7 @@ function payrollLinesForEmployees(user, employees, attendanceByEmployee, overtim
         netPay: row.grossPayment,
       };
     })
-    .sort((left, right) => left.employeeName.localeCompare(right.employeeName));
+    .sort(compareBySkillCategory);
 }
 
 async function calculatePayroll(user, options = {}) {
