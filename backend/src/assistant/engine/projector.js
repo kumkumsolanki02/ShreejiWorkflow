@@ -31,7 +31,7 @@ const FIELD_LABELS = {
   jobTitle: 'Job title',
   dailySalary: 'Daily salary',
   basicPay: 'Basic pay',
-  dearnessAllowance: 'Dearness allowance',
+  dearnessAllowance: 'Washing allowance',
 };
 
 function projectFields(entity, fields = [], { alwaysInclude = ['name'] } = {}) {

@@ -515,7 +515,7 @@ function EmployeeFormDialog({
                       ? `Fixed for ${selectedSkill.name} · ${salarySchedule} in master data.`
                       : 'Comes from the category of skill and the organization\'s government type and area.'}
                   />
-                  <FormInput label="Dearness allowance" type="number" inputMode="decimal" min={0} max={MAX_AMOUNT} step="0.01" value={dearnessAllowance} onChange={(event) => setDearnessAllowance(event.target.value)} />
+                  <FormInput label="Washing allowance" type="number" inputMode="decimal" min={0} max={MAX_AMOUNT} step="0.01" value={dearnessAllowance} onChange={(event) => setDearnessAllowance(event.target.value)} />
                   <FormInput
                     label="Other allowance"
                     type="number"
@@ -542,7 +542,7 @@ function EmployeeFormDialog({
                       tabIndex={-1}
                       bg="slate.100"
                       cursor="default"
-                      helperText="Auto-calculated: Wages / Basic pay + Dearness allowance + Other allowance. Payable per present day."
+                      helperText="Auto-calculated: Wages / Basic pay + Washing allowance + Other allowance. Payable per present day."
                     />
                   </Box>
                   <Box gridColumn={{ lg: 'span 2' }}>

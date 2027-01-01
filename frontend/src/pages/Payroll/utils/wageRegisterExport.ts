@@ -66,6 +66,21 @@ function registerColumns(register: WageRegisterResponse): RegisterColumn[] {
 	}
 	columns.push(
 		{ title: `BONUS@${formatRate(bonusRate)}%`, letter: 'H', width: 13, format: '0.00', totalFormat: '0', ...amount('bonus', 2, 0) },
+	);
+	if (totals.washingAllowance) {
+		columns.push({
+			title: 'WASHING ALLOWANCE',
+			letter: 'I',
+			width: 13,
+			format: '0.00',
+			totalFormat: '0.00',
+			text: (row) => (row.washingAllowance ? formatRegisterNumber(row.washingAllowance, 2) : ''),
+			value: (row) => (row.washingAllowance ? row.washingAllowance : ''),
+			totalText: formatRegisterNumber(totals.washingAllowance, 2),
+			totalValue: totals.washingAllowance,
+		});
+	}
+	columns.push(
 		{ title: 'TOTAL WAGES', letter: 'J', width: 13, format: '0.00', totalFormat: '0', ...amount('totalWages', 2, 0) },
 		{ title: `DEDUCTION EPF${formatRate(epfRate)}%`, letter: 'K', width: 13, format: '0', totalFormat: '0', ...amount('epf', 0, 0) },
 		{ title: `DEDUCTION ESI@${formatRate(esiRate)}%`, letter: 'L', width: 13, format: '0', totalFormat: '0', ...amount('esi', 0, 0) },

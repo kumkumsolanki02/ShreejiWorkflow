@@ -37,7 +37,7 @@ const EMPLOYEE_FIELDS = {
     'daily salary', 'daily wage', 'daily pay', 'per day salary', 'wage', 'रोजाना वेतन', 'डेली सैलरी',
   ],
   basicPay: ['basic pay', 'basic salary', 'basic', 'बेसिक पे', 'बेसिक'],
-  dearnessAllowance: ['dearness allowance', 'dearness', 'da', 'डीए'],
+  dearnessAllowance: ['washing allowance', 'washing', 'dearness allowance', 'dearness', 'da', 'डीए', 'वॉशिंग अलाउंस'],
   name: ['employee name', 'full name', 'emp name'],
 };
 

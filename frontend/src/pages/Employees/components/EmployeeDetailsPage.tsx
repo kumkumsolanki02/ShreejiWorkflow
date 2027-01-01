@@ -136,7 +136,7 @@ function EmployeeDetailsPage({ employee, isLoading, role, onBack, onEdit, onJoin
 
 					<Section icon={<Text as="span" fontSize="lg" fontWeight="800" lineHeight="1">₹</Text>} color="green" title="Salary" subtitle="Monthly pay structure">
 						<Detail label="Basic pay" value={formatMoney(employee.basicPay)} emphasis />
-						<Detail label="Dearness allowance" value={formatMoney(employee.dearnessAllowance)} emphasis />
+						<Detail label="Washing allowance" value={formatMoney(employee.dearnessAllowance)} emphasis />
 						<Detail label="Other allowance" value={employee.otherAllowanceAmount ? formatMoney(employee.otherAllowanceAmount) : ''} emphasis />
 						<Detail label="Daily salary" value={formatMoney(employee.dailySalary)} emphasis />
 						<Detail label="Other allowance details" value={employee.otherAllowances} multiline full />

@@ -458,6 +458,7 @@ function wageRegisterRow(line, rates) {
   const multiplier = rates.overtimeRateMultiplier ?? 1;
   const overtimeRate = round2((dailyWage / hoursPerDay) * multiplier);
   const overtimeWages = round2(overtimeHours * overtimeRate);
+  const washingAllowance = round2(Number(line.dearnessAllowance) || 0);
   const bonusBase = rates.bonusWageCeiling > 0 ? Math.min(wages, rates.bonusWageCeiling) : wages;
   const bonus = line.bonusApplicable !== false ? (bonusBase * rates.bonusRate) / 100 : 0;
   const totalWages = wages + bonus + overtimeWages;
@@ -477,6 +478,7 @@ function wageRegisterRow(line, rates) {
     overtimeHours,
     overtimeRate,
     overtimeWages,
+    washingAllowance,
     bonus: round2(bonus),
     totalWages: round2(totalWages),
     epf: Math.round(epf),
@@ -528,12 +530,13 @@ async function calculateWageRegister(user, options = {}) {
     wages: sum.wages + row.wages,
     overtimeHours: sum.overtimeHours + row.overtimeHours,
     overtimeWages: sum.overtimeWages + row.overtimeWages,
+    washingAllowance: sum.washingAllowance + row.washingAllowance,
     bonus: sum.bonus + row._raw.bonus,
     totalWages: sum.totalWages + row._raw.totalWages,
     epf: sum.epf + row._raw.epf,
     esi: sum.esi + row._raw.esi,
     grossPayment: sum.grossPayment + row.grossPayment,
-  }), { workingDays: 0, wages: 0, overtimeHours: 0, overtimeWages: 0, bonus: 0, totalWages: 0, epf: 0, esi: 0, grossPayment: 0 });
+  }), { workingDays: 0, wages: 0, overtimeHours: 0, overtimeWages: 0, washingAllowance: 0, bonus: 0, totalWages: 0, epf: 0, esi: 0, grossPayment: 0 });
   const publicRows = rows.map(({ _raw, ...row }) => row);
 
   const limit = Math.min(positiveInteger(options.limit, publicRows.length || 1), MAX_PAYROLL_PAGE_SIZE);
@@ -565,6 +568,7 @@ async function calculateWageRegister(user, options = {}) {
       workingDays: totals.workingDays,
       wages: round2(totals.wages),
       ...(totals.overtimeHours > 0 ? { overtimeHours: round2(totals.overtimeHours), overtimeWages: round2(totals.overtimeWages) } : {}),
+      ...(totals.washingAllowance > 0 ? { washingAllowance: round2(totals.washingAllowance) } : {}),
       bonus: Math.round(totals.bonus),
       totalWages: Math.round(totals.totalWages),
       epf: Math.round(totals.epf),

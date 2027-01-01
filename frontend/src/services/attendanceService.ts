@@ -211,6 +211,7 @@ export type WageRegisterRow = {
   overtimeHours: number;
   overtimeRate: number;
   overtimeWages: number;
+  washingAllowance?: number;
   bonus: number;
   totalWages: number;
   epf: number;
@@ -240,7 +241,7 @@ export type WageRegisterResponse = {
   rows: WageRegisterRow[];
   /** Overtime totals are only sent when someone on the register has overtime. */
   totals: Omit<WageRegisterRow, 'serial' | 'employeeId' | 'employeeName' | 'parentName' | 'showParentName' | 'post' | 'dailyWage' | 'overtimeHours' | 'overtimeRate' | 'overtimeWages'>
-    & { employees: number; overtimeHours?: number; overtimeWages?: number };
+    & { employees: number; overtimeHours?: number; overtimeWages?: number; washingAllowance?: number };
   pagination: { page: number; limit: number; total: number; totalPages: number };
 };
 

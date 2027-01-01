@@ -25,7 +25,7 @@ const COLUMNS = [
 	{ field: 'dateOfJoining', label: 'Date of joining', kind: 'date' },
 	{ field: 'status', label: 'Account status', kind: 'status' },
 	{ field: 'basicPay', label: 'Wages / Basic pay', kind: 'amount' },
-	{ field: 'dearnessAllowance', label: 'Dearness allowance', kind: 'amount' },
+	{ field: 'dearnessAllowance', label: 'Washing allowance', kind: 'amount' },
 	{ field: 'currency', label: 'Currency' },
 	{ field: 'otherAllowanceAmount', label: 'Other allowance amount', kind: 'amount' },
 	{ field: 'otherAllowances', label: 'Other allowances' },
