@@ -87,13 +87,6 @@ const DOCUMENTS: DocOption[] = [
 		icon: <FileIcon boxSize={5} />,
 	},
 	{
-		key: 'bank_invoice',
-		title: 'Bank invoice',
-		formLabel: 'NEFT letter',
-		description: 'Employee bank payment letter with account details.',
-		icon: <WalletIcon boxSize={5} />,
-	},
-	{
 		key: 'wage_register',
 		title: 'Wage register',
 		formLabel: 'Form XVII',
@@ -213,7 +206,6 @@ function LocationGetAllDocumentsPage({
 		cover_letter: true,
 		attendance: true,
 		invoice: true,
-		bank_invoice: true,
 		wage_register: true,
 		bank_statement: true,
 		epf_ecr: true,
@@ -430,7 +422,7 @@ function LocationGetAllDocumentsPage({
 			<ContentCard
 				icon={<FolderIcon boxSize={5} />}
 				title="Get all documents"
-				subtitle="Cover letter, attendance, invoice, bank invoice, wage register, bank statement, EPF ECR and ESIC for this location"
+				subtitle="Cover letter, attendance, invoice, wage register, bank statement, EPF ECR and ESIC for this location"
 				actions={(
 					<HStack spacing={2}>
 						<ActionButton

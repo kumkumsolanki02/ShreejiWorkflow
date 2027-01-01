@@ -273,7 +273,6 @@ export const GET_ALL_DOCUMENTS_DEFAULTS: GetAllDocumentsSettings = {
 		'cover_letter',
 		'attendance',
 		'invoice',
-		'bank_invoice',
 		'wage_register',
 		'bank_statement',
 		'epf_ecr',

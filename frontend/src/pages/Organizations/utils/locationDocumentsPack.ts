@@ -1,14 +1,11 @@
 import { PDFDocument } from 'pdf-lib';
 import { EmptyDocumentError } from '../../../components/assistant/assistantDocuments';
 import { exportRegisterPdf } from '../../Attendance/utils/attendanceRegisterExport';
-import { exportBankLetterPdf } from '../../BankInvoice/utils/bankLetterExport';
 import { computeTotals } from '../../Invoice/utils/invoiceDocument';
 import { exportInvoicePdf } from '../../Invoice/utils/invoiceExport';
 import { exportWageRegisterPdf } from '../../Payroll/utils/wageRegisterExport';
 import {
 	getAttendanceRegister,
-	getBankInvoiceLocations,
-	getBankPayments,
 	getWageRegister,
 } from '../../../services/attendanceService';
 import { getInvoicePreview, logInvoiceActivity, saveInvoice } from '../../../services/invoiceService';
@@ -26,7 +23,6 @@ export type PackDocumentKey =
 	| 'cover_letter'
 	| 'attendance'
 	| 'invoice'
-	| 'bank_invoice'
 	| 'wage_register'
 	| 'bank_statement'
 	| 'epf_ecr'
@@ -42,7 +38,6 @@ export const DEFAULT_PACK_DOCUMENT_ORDER: PackDocumentKey[] = [
 	'cover_letter',
 	'attendance',
 	'invoice',
-	'bank_invoice',
 	'wage_register',
 	'bank_statement',
 	'epf_ecr',
@@ -109,11 +104,6 @@ function slug(text: string) {
 	return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'location';
 }
 
-function localToday() {
-	const now = new Date();
-	return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-}
-
 async function blobOrThrow(value: Blob | void, label: string): Promise<Blob> {
 	if (!(value instanceof Blob)) throw new Error(`Unable to build PDF for ${label}.`);
 	return value;
@@ -129,25 +119,6 @@ async function wageBlob(organizationId: string, locationId: string, month: strin
 	const register = await getWageRegister({ organizationId, locationId, month });
 	if (!register.rows.length) throw new EmptyDocumentError('No wage register for this month.');
 	return blobOrThrow(await exportWageRegisterPdf(register, 'blob'), 'wage register');
-}
-
-async function bankBlob(organizationId: string, locationId: string, month: string) {
-	const [payments, locations] = await Promise.all([
-		getBankPayments({ month, organizationId, locationIds: [locationId] }),
-		getBankInvoiceLocations(month),
-	]);
-	if (!payments.rows.length) throw new EmptyDocumentError('No bank payments for this month.');
-	return blobOrThrow(
-		await exportBankLetterPdf({
-			letter: payments.letter,
-			reference: `${payments.referencePrefix} ${locations.nextReference}`,
-			date: localToday(),
-			chequeNumber: '',
-			rows: payments.rows,
-			month: payments.month,
-		}, 'blob'),
-		'bank invoice',
-	);
 }
 
 async function invoiceBlob(organizationId: string, locationId: string, month: string) {
@@ -301,7 +272,6 @@ const builders: Record<PackDocumentKey, PackBuilder> = {
 	),
 	attendance: (organizationId, locationId, month) => attendanceBlob(organizationId, locationId, month),
 	wage_register: (organizationId, locationId, month) => wageBlob(organizationId, locationId, month),
-	bank_invoice: (organizationId, locationId, month) => bankBlob(organizationId, locationId, month),
 	invoice: (organizationId, locationId, month) => invoiceBlob(organizationId, locationId, month),
 	bank_statement: (organizationId, locationId, month) => (
 		bankStatementBlob(organizationId, locationId, month)
@@ -333,7 +303,6 @@ const LABELS: Record<PackDocumentKey, string> = {
 	cover_letter: 'Cover letter',
 	attendance: 'Attendance',
 	invoice: 'Client invoice',
-	bank_invoice: 'Bank invoice',
 	wage_register: 'Wage register',
 	bank_statement: 'Bank statement',
 	epf_ecr: 'EPF ECR',

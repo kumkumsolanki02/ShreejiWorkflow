@@ -206,7 +206,6 @@ const DOCUMENT_FIELDS = {
 				'cover_letter',
 				'attendance',
 				'invoice',
-				'bank_invoice',
 				'wage_register',
 				'bank_statement',
 				'epf_ecr',
