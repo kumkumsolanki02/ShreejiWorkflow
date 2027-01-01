@@ -10,7 +10,7 @@ const { computeTotals } = require('../src/services/clientInvoiceService');
 const { createLocation, updateLocation } = require('../src/services/locationService');
 const { listOrganizations } = require('../src/services/organizationService');
 const Overtime = require('../src/models/Overtime');
-const { setOvertimeHours, wageRegisterRow } = require('../src/services/payrollService');
+const { setOvertimeHours, roundRupee, wageRegisterRow } = require('../src/services/payrollService');
 const { hasJoinedBy } = require('../src/utils/employeeStatus');
 
 const admin = { id: '507f1f77bcf86cd799439099', role: 'admin' };
@@ -324,19 +324,28 @@ test('overtime hours are paid at twice the hourly wage and added to the net paym
   assert.equal(row.overtimeRate, 200);
   assert.equal(row.overtimeWages, 2000);
   assert.equal(row.bonus, 1732.64);
-  assert.equal(row.totalWages, 24532.64);
+  assert.equal(row.totalWages, 24533);
   assert.equal(row.epf, 2496);
   assert.equal(row.esi, 158);
   assert.equal(row.grossPayment, 21879);
+  assert.equal(row.grossPayment, row.totalWages - row.epf - row.esi);
 });
 
 test('a register without overtime keeps the same figures as before', () => {
   const row = wageRegisterRow(WAGE_LINE, WAGE_RATES);
   assert.equal(row.overtimeHours, 0);
   assert.equal(row.overtimeWages, 0);
-  assert.equal(row.totalWages, 22532.64);
+  assert.equal(row.totalWages, 22533);
   assert.equal(row.esi, 156);
   assert.equal(row.grossPayment, 19881);
+  assert.equal(row.grossPayment, row.totalWages - row.epf - row.esi);
+});
+
+test('roundRupee applies nearest whole-rupee half-up rounding at boundaries', () => {
+  assert.equal(roundRupee(1559.40), 1559);
+  assert.equal(roundRupee(1559.49), 1559);
+  assert.equal(roundRupee(1559.50), 1560);
+  assert.equal(roundRupee(1559.90), 1560);
 });
 
 test('bonus uses wages up to the bonus ceiling and stays fixed above it', () => {

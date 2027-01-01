@@ -81,7 +81,7 @@ function registerColumns(register: WageRegisterResponse): RegisterColumn[] {
 		});
 	}
 	columns.push(
-		{ title: 'TOTAL WAGES', letter: 'J', width: 13, format: '0.00', totalFormat: '0', ...amount('totalWages', 2, 0) },
+		{ title: 'TOTAL WAGES', letter: 'J', width: 13, format: '0', totalFormat: '0', ...amount('totalWages', 0, 0) },
 		{ title: `DEDUCTION EPF${formatRate(epfRate)}%`, letter: 'K', width: 13, format: '0', totalFormat: '0', ...amount('epf', 0, 0) },
 		{ title: `DEDUCTION ESI@${formatRate(esiRate)}%`, letter: 'L', width: 13, format: '0', totalFormat: '0', ...amount('esi', 0, 0) },
 		{ title: 'GROSS PAYMENT IN RS.', letter: 'N', width: 14, format: '0', totalFormat: '0', ...amount('grossPayment', 0, 0) },

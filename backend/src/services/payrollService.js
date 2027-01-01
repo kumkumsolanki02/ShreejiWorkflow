@@ -420,6 +420,14 @@ function round2(value) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+/** Nearest whole-rupee rounding (half up: 1559.49 -> 1559, 1559.50 -> 1560). */
+function roundRupee(value) {
+  const num = Number(value) || 0;
+  return num < 0
+    ? -Math.floor(-num + 0.5 + Number.EPSILON)
+    : Math.floor(num + 0.5 + Number.EPSILON);
+}
+
 function rate(settings, field) {
   const value = Number(settings[field]);
   return Number.isFinite(value) && value >= 0 ? value : 0;
@@ -445,7 +453,9 @@ async function calculatePayrollWithDeductions(user, options = {}) {
 }
 
 /**
- * Builds one FORM XVII row; deductions stay unrounded so the net matches the paper register.
+ * Builds one FORM XVII row using nearest whole-rupee rounding on employee salary amounts.
+ * Gross payment is strictly computed from the finalized rounded row values:
+ *   grossPayment = totalWages - epf - esi
  * Overtime pays each hour at (daily wage ÷ normal hours) × the overtime rate. It is added to the total wages and
  * counts for ESI, but not for bonus or EPF, which are on the regular wages only.
  */
@@ -460,13 +470,18 @@ function wageRegisterRow(line, rates) {
   const overtimeWages = round2(overtimeHours * overtimeRate);
   const washingAllowance = round2(Number(line.dearnessAllowance) || 0);
   const bonusBase = rates.bonusWageCeiling > 0 ? Math.min(wages, rates.bonusWageCeiling) : wages;
-  const bonus = line.bonusApplicable !== false ? (bonusBase * rates.bonusRate) / 100 : 0;
-  const totalWages = wages + bonus + overtimeWages;
+  const bonusRaw = line.bonusApplicable !== false ? (bonusBase * rates.bonusRate) / 100 : 0;
+  const bonus = round2(bonusRaw);
+  const totalWagesRaw = wages + bonusRaw + overtimeWages;
+  const totalWages = roundRupee(totalWagesRaw);
   const epfBase = rates.epfWageCeiling > 0 ? Math.min(wages, rates.epfWageCeiling) : wages;
-  const epf = line.epfoApplicable ? (epfBase * rates.epfRate) / 100 : 0;
+  const epfRaw = line.epfoApplicable ? (epfBase * rates.epfRate) / 100 : 0;
+  const epf = roundRupee(epfRaw);
   const esiWages = wages + overtimeWages;
   const esiBase = rates.esiWageCeiling > 0 ? Math.min(esiWages, rates.esiWageCeiling) : esiWages;
-  const esi = line.esicApplicable ? (esiBase * rates.esiRate) / 100 : 0;
+  const esiRaw = line.esicApplicable ? (esiBase * rates.esiRate) / 100 : 0;
+  const esi = roundRupee(esiRaw);
+  const grossPayment = totalWages - epf - esi;
   return {
     employeeId: line.employeeId,
     employeeName: line.employeeName,
@@ -479,12 +494,12 @@ function wageRegisterRow(line, rates) {
     overtimeRate,
     overtimeWages,
     washingAllowance,
-    bonus: round2(bonus),
-    totalWages: round2(totalWages),
-    epf: Math.round(epf),
-    esi: Math.round(esi),
-    grossPayment: Math.round(totalWages - epf - esi),
-    raw: { bonus, totalWages, epf, esi },
+    bonus,
+    totalWages,
+    epf,
+    esi,
+    grossPayment,
+    raw: { bonus: bonusRaw, totalWages: totalWagesRaw, epf: epfRaw, esi: esiRaw },
   };
 }
 
@@ -525,16 +540,17 @@ async function calculateWageRegister(user, options = {}) {
     };
   });
 
+  // Sum totals strictly from the finalized rounded employee rows so grand totals always reconcile.
   const totals = rows.reduce((sum, row) => ({
     workingDays: sum.workingDays + row.workingDays,
     wages: sum.wages + row.wages,
     overtimeHours: sum.overtimeHours + row.overtimeHours,
     overtimeWages: sum.overtimeWages + row.overtimeWages,
     washingAllowance: sum.washingAllowance + row.washingAllowance,
-    bonus: sum.bonus + row._raw.bonus,
-    totalWages: sum.totalWages + row._raw.totalWages,
-    epf: sum.epf + row._raw.epf,
-    esi: sum.esi + row._raw.esi,
+    bonus: sum.bonus + row.bonus,
+    totalWages: sum.totalWages + row.totalWages,
+    epf: sum.epf + row.epf,
+    esi: sum.esi + row.esi,
     grossPayment: sum.grossPayment + row.grossPayment,
   }), { workingDays: 0, wages: 0, overtimeHours: 0, overtimeWages: 0, washingAllowance: 0, bonus: 0, totalWages: 0, epf: 0, esi: 0, grossPayment: 0 });
   const publicRows = rows.map(({ _raw, ...row }) => row);
@@ -569,10 +585,10 @@ async function calculateWageRegister(user, options = {}) {
       wages: round2(totals.wages),
       ...(totals.overtimeHours > 0 ? { overtimeHours: round2(totals.overtimeHours), overtimeWages: round2(totals.overtimeWages) } : {}),
       ...(totals.washingAllowance > 0 ? { washingAllowance: round2(totals.washingAllowance) } : {}),
-      bonus: Math.round(totals.bonus),
-      totalWages: Math.round(totals.totalWages),
-      epf: Math.round(totals.epf),
-      esi: Math.round(totals.esi),
+      bonus: roundRupee(totals.bonus),
+      totalWages: totals.totalWages,
+      epf: totals.epf,
+      esi: totals.esi,
       grossPayment: totals.grossPayment,
     },
     pagination: { page, limit: options.page === undefined ? publicRows.length : limit, total: publicRows.length, totalPages },
@@ -741,6 +757,7 @@ module.exports = {
   calculatePayroll,
   calculatePayrollWithDeductions,
   calculateWageRegister,
+  roundRupee,
   setOvertimeHours,
   wageRates,
   wageRegisterRow,

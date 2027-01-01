@@ -149,7 +149,7 @@ function registerColumns(register: WageRegisterResponse, onSaveOvertime: Overtim
 			align: 'right',
 			render: (row) => (row.washingAllowance ? amount(row.washingAllowance, 2) : null),
 		},
-		{ key: 'totalWages', header: 'Total wages', align: 'right', hideBelow: 'md', render: (row) => amount(row.totalWages, 2) },
+		{ key: 'totalWages', header: 'Total wages', align: 'right', hideBelow: 'md', render: (row) => amount(row.totalWages, 0) },
 		{ key: 'epf', header: `EPF ${epfRate}%`, align: 'right', render: (row) => <Text color="red.500" whiteSpace="nowrap">{row.epf ? `− ${rupees(row.epf)}` : '—'}</Text> },
 		{ key: 'esi', header: `ESI ${esiRate}%`, align: 'right', render: (row) => <Text color="red.500" whiteSpace="nowrap">{row.esi ? `− ${rupees(row.esi)}` : '—'}</Text> },
 		{ key: 'grossPayment', header: 'Net payment', align: 'right', render: (row) => <Text fontWeight="800" color="slate.900" whiteSpace="nowrap">{rupees(row.grossPayment)}</Text> },

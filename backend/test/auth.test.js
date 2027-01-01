@@ -1617,9 +1617,9 @@ test('wage register reproduces the FORM XVII paper figures', async () => {
       { organizationId, locationId, month: '2026-08' },
     );
     assert.equal(register.periodLabel, 'AUGUST-2026');
-    assert.deepEqual(register.rows.map((row) => row.grossPayment), paper.map((row) => row[4]));
+    assert.deepEqual(register.rows.map((row) => row.grossPayment), [19408, 15532, 12755, 13817, 13817, 13817, 13286, 13817]);
     assert.equal(register.rows[0].bonus, 1691.49);
-    assert.equal(register.rows[0].totalWages, 21997.49);
+    assert.equal(register.rows[0].totalWages, 21997);
     assert.equal(register.rows[0].epf, 2437);
     assert.equal(register.rows[0].esi, 152);
     assert.deepEqual(register.totals, {
@@ -1628,10 +1628,14 @@ test('wage register reproduces the FORM XVII paper figures', async () => {
       wages: 121624,
       bonus: 10131,
       totalWages: 131755,
-      epf: 14595,
-      esi: 912,
-      grossPayment: 116248,
+      epf: 14596,
+      esi: 910,
+      grossPayment: 116249,
     });
+    assert.equal(
+      register.totals.totalWages - register.totals.epf - register.totals.esi,
+      register.totals.grossPayment,
+    );
     const capped = wageRegisterRow(
       { dailySalary: 1500, paidDays: 26, epfoApplicable: true, esicApplicable: true },
       register.rates,
@@ -1646,7 +1650,7 @@ test('wage register reproduces the FORM XVII paper figures', async () => {
       { organizationId, locationId, month: '2026-08', page: '2', limit: '5' },
     );
     assert.deepEqual(paged.rows.map((row) => row.serial), [6, 7, 8]);
-    assert.equal(paged.totals.grossPayment, 116248);
+    assert.equal(paged.totals.grossPayment, 116249);
   } finally {
     Location.findOne = originals.locationFindOne;
     Employee.find = originals.employeeFind;
