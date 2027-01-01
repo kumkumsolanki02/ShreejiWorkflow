@@ -1,11 +1,14 @@
 import api from './api';
 
 export type SalarySlipSettings = {
-	companyName: string;
-	address: string;
-	title: string;
+	annexure: string;
+	statutoryHeading: string;
 	formNumber: string;
 	ruleReference: string;
+	title: string;
+	companyName: string;
+	address: string;
+	phone: string;
 	washingAllowanceRate: string;
 	signatoryLabel: string;
 	signatureImage: string;
@@ -135,13 +138,16 @@ export type DocumentSettingsMap = {
 export type DocumentType = keyof DocumentSettingsMap;
 
 export const SALARY_SLIP_DEFAULTS: SalarySlipSettings = {
-	companyName: 'M/S. SHREEJI CARETAKER COMPANY',
-	address: '[Ragistt. Add.- N-33 , Govind Nager , R.H.B. Colony , Kankroli , Distt-Rajsamand ( Raj.)]',
-	title: 'Salary Slip',
-	formNumber: 'FORM - VIII-C',
+	annexure: 'Annexure-III',
+	statutoryHeading: 'Issuance of wages slip under section 50(3) of code on wages, 2019',
+	formNumber: 'FORM-VIII-C',
 	ruleReference: '(See rule 156)',
+	title: 'Format for wages slip',
+	companyName: 'M/s. SHREEJI CARETAKER COMPANY',
+	address: 'N-33 , Govind Nagar , R.H.B. Colony , Kankroli , Distt-Rajsamand ( Raj. ) 313342',
+	phone: '+91-2952-297415',
 	washingAllowanceRate: '0',
-	signatoryLabel: 'Propritior/Manager:',
+	signatoryLabel: '*Employer/Pay-in-charge signature',
 	signatureImage: '',
 };
 

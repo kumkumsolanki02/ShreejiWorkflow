@@ -21,25 +21,28 @@ function rateOf(value: string | undefined) {
   return Number.isFinite(number) && number >= 0 ? number : 0;
 }
 
-function formatRate(value: number) {
-  return String(Number(value.toFixed(2)));
-}
-
 export type SalarySlip = {
   employeeName: string;
+  parentName: string;
+  uan: string;
+  esicNumber: string;
   designation: string;
+  category: string;
   monthYear: string;
+  dateOfIssue: string;
+  attendance: number;
+  dailyRate: number;
   basic: number;
   overtimeHours: number;
   overtime: number;
   bonus: number;
   washingAllowance: number;
-  conveyance: number;
+  otherAllowances: number;
   totalAddition: number;
   providentFund: number;
   esi: number;
-  foodCharge: number;
-  houseRent: number;
+  incomeTax: number;
+  otherDeduction: number;
   totalDeduction: number;
   netSalary: number;
   bankName: string;
@@ -55,6 +58,10 @@ const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 
 
 function round2(value: number) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function formatSlipNumber(value: number) {
+  return String(round2(value));
 }
 
 function belowHundred(value: number) {
@@ -96,44 +103,72 @@ export function salaryMonthYear(fromDate: string, toDate: string) {
   return from === to ? to : `${from} TO ${to}`;
 }
 
+export function wagePeriodLabel(fromDate: string, toDate: string) {
+  const format = (value: string) => {
+    const [year, month] = value.split('-').map(Number);
+    if (!year || !month) return value;
+    const name = new Date(Date.UTC(year, month - 1, 1)).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+    return `${name}-${year}`;
+  };
+  const from = format(fromDate);
+  const to = format(toDate);
+  return from === to ? to : `${from} to ${to}`;
+}
+
+/** Issue date set to the day the slip is generated/printed (DD-MM-YYYY). */
+export function wageIssueDate(date: Date = new Date()) {
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  return `${dd}-${mm}-${date.getFullYear()}`;
+}
+
 /** Mirrors the wage register (FORM XVII) so a slip and the register show the same figures. */
-export function buildSalarySlip(line: PayrollLine, monthYear: string, rates: SalarySlipRates): SalarySlip {
-  const dailyWage = line.dailySalary > 0 ? line.dailySalary : round2((line.basicPay || 0) + (line.dearnessAllowance || 0));
-  const basic = round2(dailyWage * line.paidDays);
+export function buildSalarySlip(line: PayrollLine, monthYear: string, rates: SalarySlipRates, dateOfIssue = ''): SalarySlip {
+  const dailyRate = line.dailySalary > 0 ? line.dailySalary : round2((line.basicPay || 0) + (line.dearnessAllowance || 0));
+  const attendance = line.paidDays;
+  const basic = round2(dailyRate * attendance);
   const overtimeHours = line.overtimeHours || 0;
-  const overtimeRate = round2((dailyWage / (rates.overtimeHoursPerDay || 8)) * rates.overtimeRateMultiplier);
+  const overtimeRate = round2((dailyRate / (rates.overtimeHoursPerDay || 8)) * rates.overtimeRateMultiplier);
   const overtime = round2(overtimeHours * overtimeRate);
   const bonusBase = rates.bonusWageCeiling > 0 ? Math.min(basic, rates.bonusWageCeiling) : basic;
   const bonus = line.bonusApplicable !== false ? round2(bonusBase * (rates.bonusRate / 100)) : 0;
   const washingAllowance = round2(basic * (rates.washingAllowanceRate / 100));
-  const conveyance = 0;
-  const totalAddition = round2(basic + overtime + bonus + washingAllowance + conveyance);
+  const otherAllowances = overtime;
+  const totalAddition = round2(basic + bonus + washingAllowance + otherAllowances);
   const epfBase = rates.epfWageCeiling > 0 ? Math.min(basic, rates.epfWageCeiling) : basic;
   const providentFund = line.epfoApplicable ? Math.round(epfBase * (rates.epfRate / 100)) : 0;
   const esiWages = basic + overtime;
   const esiBase = rates.esiWageCeiling > 0 ? Math.min(esiWages, rates.esiWageCeiling) : esiWages;
   const esi = line.esicApplicable ? Math.round(esiBase * (rates.esiRate / 100)) : 0;
-  const foodCharge = 0;
-  const houseRent = 0;
-  const totalDeduction = round2(providentFund + esi + foodCharge + houseRent);
+  const incomeTax = 0;
+  const otherDeduction = 0;
+  const totalDeduction = round2(providentFund + esi + incomeTax + otherDeduction);
+  const netSalary = Math.round(totalAddition - totalDeduction);
 
   return {
     employeeName: line.employeeName,
+    parentName: line.parentName || '',
+    uan: line.uan || '',
+    esicNumber: line.esicNumber || '',
     designation: line.designation || line.jobTitle || '',
+    category: line.skillCategory || '',
     monthYear,
+    dateOfIssue,
+    attendance,
+    dailyRate,
     basic,
     overtimeHours,
     overtime,
     bonus,
     washingAllowance,
-    conveyance,
+    otherAllowances,
     totalAddition,
     providentFund,
     esi,
-    foodCharge,
-    houseRent,
+    incomeTax,
+    otherDeduction,
     totalDeduction,
-    netSalary: round2(totalAddition - totalDeduction),
+    netSalary,
     bankName: line.bankName,
     bankAccountNumber: line.bankAccountNumber,
     ifscCode: line.bankRoutingCode,
@@ -142,12 +177,10 @@ export function buildSalarySlip(line: PayrollLine, monthYear: string, rates: Sal
 
 const PAGE_WIDTH = 210;
 const SLIP_HEIGHT = 148.5;
-const FRAME_X = 10;
-const FRAME_WIDTH = PAGE_WIDTH - FRAME_X * 2;
-const LEFT = 20;
-const TABLE_WIDTH = PAGE_WIDTH - LEFT * 2;
-const STAMP_MAX_WIDTH = 72;
-const STAMP_MAX_HEIGHT = 26;
+const MARGIN_X = 10;
+const TABLE_WIDTH = PAGE_WIDTH - MARGIN_X * 2;
+const STAMP_MAX_WIDTH = 66;
+const STAMP_MAX_HEIGHT = 20;
 
 export async function downloadSalarySlipsPdf(lines: PayrollLine[], fromDate: string, toDate: string, action: PdfAction = 'download') {
   const [{ jsPDF }, { default: autoTable }, company, register] = await Promise.all([
@@ -169,119 +202,183 @@ export async function downloadSalarySlipsPdf(lines: PayrollLine[], fromDate: str
   };
   const signature = await loadSignatureImage(company.signatureImage);
   const pdf = new jsPDF({ format: 'a4', unit: 'mm' });
-  const monthYear = salaryMonthYear(fromDate, toDate);
-  const money = (value: number) => value.toFixed(2);
+  const wagePeriod = wagePeriodLabel(fromDate, toDate);
+  const dateOfIssue = wageIssueDate();
 
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(9);
-  const signatoryWidth = company.signatoryLabel ? pdf.getTextWidth(company.signatoryLabel) + 2 : 0;
-  const signatureLineStart = PAGE_WIDTH / 2 + 10 + signatoryWidth;
   const signatureFit = signature
-    ? fitInto(signature, Math.min(STAMP_MAX_WIDTH, PAGE_WIDTH - LEFT - signatureLineStart), STAMP_MAX_HEIGHT)
+    ? fitInto(signature, STAMP_MAX_WIDTH, STAMP_MAX_HEIGHT)
     : null;
 
-  pdf.setFont('times', 'bold');
-  let nameFontSize = 17;
-  pdf.setFontSize(nameFontSize);
-  while (nameFontSize > 11 && pdf.getTextWidth(company.companyName) > FRAME_WIDTH - 10) {
-    nameFontSize -= 0.5;
-    pdf.setFontSize(nameFontSize);
-  }
-  pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(8.5);
   const addressText = company.address.replace(/\s*\n\s*/g, ' ').trim();
-  const addressLines: string[] = addressText ? pdf.splitTextToSize(addressText, FRAME_WIDTH - 10).slice(0, 2) : [];
-  const shift = Math.max(0, addressLines.length - 1) * 3.6 - (addressLines.length === 0 ? 5 : 0);
+  const phoneText = company.phone?.trim() ? `Ph- ${company.phone.trim()}` : '';
+  const bannerLines = [
+    { text: company.annexure?.trim() || '', underline: true },
+    { text: company.statutoryHeading?.trim() || '', underline: false },
+    { text: company.formNumber?.trim() || '', underline: false },
+    { text: company.ruleReference?.trim() || '', underline: false },
+    { text: company.title?.trim() || 'Format for wages slip', underline: false },
+  ].filter((item) => item.text);
+  const firstBannerIndex = bannerLines.length > 0 && bannerLines[0].underline ? 0 : -1;
 
   lines.forEach((line, index) => {
     const slot = index % 2;
     if (index > 0 && slot === 0) pdf.addPage();
     const top = slot * SLIP_HEIGHT;
-    const slip = buildSalarySlip(line, monthYear, rates);
-
-    pdf.setTextColor(0);
-    pdf.setFont('times', 'bold');
-    pdf.setFontSize(nameFontSize);
-    pdf.text(company.companyName, PAGE_WIDTH / 2, top + 16, { align: 'center' });
-    if (addressLines.length > 0) {
-      pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(8.5);
-      pdf.text(addressLines, PAGE_WIDTH / 2, top + 21.5, { align: 'center', lineHeightFactor: 1.15 });
-    }
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(10.5);
-    pdf.text(company.title, PAGE_WIDTH / 2, top + 27 + shift, { align: 'center' });
-
-    pdf.setFontSize(9);
-    pdf.setFont('helvetica', 'normal');
-    pdf.text(`Employee Name:- SH. ${slip.employeeName.toUpperCase()}`, LEFT + 2, top + 34 + shift);
-    pdf.text(`Designation:- ${slip.designation.toUpperCase()}`, LEFT + 2, top + 39.5 + shift);
-    const formLines = [company.formNumber, company.ruleReference].map((text) => text.trim());
-    const formWidth = Math.max(...formLines.map((text) => pdf.getTextWidth(text)));
-    formLines.forEach((text, lineIndex) => {
-      if (text) pdf.text(text, PAGE_WIDTH - LEFT - 2 - formWidth, top + 34 + shift + lineIndex * 5.5);
-    });
-    pdf.text(`Month & Year:- ${slip.monthYear}`, PAGE_WIDTH / 2, top + 45.5 + shift, { align: 'center' });
+    const slip = buildSalarySlip(line, wagePeriod, rates, dateOfIssue);
+    const center = { halign: 'center' as const };
+    const bold = { fontStyle: 'bold' as const };
 
     autoTable(pdf, {
-      startY: top + 48.5 + shift,
-      margin: { left: LEFT, right: LEFT },
+      startY: top + 6,
+      margin: { left: MARGIN_X, right: MARGIN_X },
       tableWidth: TABLE_WIDTH,
       theme: 'grid',
-      head: [['Earnings', 'Amount', 'Deductions', 'Amount']],
       body: [
-        ['Basic & DA', money(slip.basic), `Provident Fund@${formatRate(rates.epfRate)}%`, money(slip.providentFund)],
-        [`Bonus @${formatRate(rates.bonusRate)}%`, money(slip.bonus), `E.S.I.@${formatRate(rates.esiRate)}%`, money(slip.esi)],
-        [`Washing allowance@${formatRate(rates.washingAllowanceRate)}%`, money(slip.washingAllowance), 'Food Charge', String(slip.foodCharge)],
-        ['Conveyance', money(slip.conveyance), 'House Rent', String(slip.houseRent)],
-        ...(slip.overtime ? [[`Overtime (${slip.overtimeHours} hrs)`, money(slip.overtime), '', '']] : []),
-        ['Total Addition', money(slip.totalAddition), 'Total Deduction', money(slip.totalDeduction)],
-        ['', '', 'NET Salary', money(slip.netSalary)],
+        ...bannerLines.map((item) => [{
+          content: item.text,
+          colSpan: 7,
+          styles: { ...center, fontSize: 8.2, cellPadding: { top: 0.9, bottom: 0.9, left: 2, right: 2 } },
+        }]),
+        [
+          { content: `Date of issue: ${slip.dateOfIssue}`, colSpan: 3 },
+          { content: `Wage Period :- ${slip.monthYear}`, colSpan: 4 },
+        ],
+        [
+          { content: `Name of the Establishment: ${company.companyName}`, colSpan: 5, styles: bold },
+          { content: '', colSpan: 2, styles: bold },
+        ],
+        [
+          { content: `Address: ${addressText}`, colSpan: 5, styles: bold },
+          { content: phoneText, colSpan: 2, styles: bold },
+        ],
+        [
+          { content: '1.', styles: center },
+          'Name of the Employee:',
+          { content: slip.employeeName.toUpperCase(), colSpan: 2 },
+          '3. UAN NO.',
+          { content: slip.uan, colSpan: 2 },
+        ],
+        [
+          { content: '2.', styles: center },
+          "Father's/Mother's/Spouse's Name:",
+          { content: slip.parentName.toUpperCase(), colSpan: 2 },
+          '4. ESIC NO.',
+          { content: slip.esicNumber, colSpan: 2 },
+        ],
+        [
+          { content: '5', styles: center },
+          'Designation:',
+          { content: slip.designation.toUpperCase(), colSpan: 2 },
+          'Category-',
+          { content: slip.category, colSpan: 2 },
+        ],
+        [
+          { content: '6', styles: center },
+          'Bank Account Number:',
+          { content: slip.bankAccountNumber ? `A/C- ${slip.bankAccountNumber}` : 'A/C-', colSpan: 2 },
+          'IFSC CODE :-',
+          { content: slip.ifscCode, colSpan: 2 },
+        ],
+        [
+          { content: '7', styles: center },
+          'Total attendance/unit of work done:',
+          { content: formatSlipNumber(slip.attendance), styles: center },
+          { content: formatSlipNumber(slip.dailyRate), styles: center },
+          'Bank Name :-',
+          { content: slip.bankName, colSpan: 2 },
+        ],
+        [
+          { content: '8', rowSpan: 2, styles: center },
+          { content: 'Rate of wages payable', rowSpan: 2 },
+          { content: 'BASIC+ DA', styles: center },
+          { content: 'Bonus', styles: center },
+          { content: 'Washing Allowance', styles: center },
+          { content: 'Other allowances', styles: center },
+          { content: 'Gross Wages Payable', styles: center },
+        ],
+        [
+          { content: formatSlipNumber(slip.basic), styles: center },
+          { content: formatSlipNumber(slip.bonus), styles: center },
+          { content: formatSlipNumber(slip.washingAllowance), styles: center },
+          { content: formatSlipNumber(slip.otherAllowances), styles: center },
+          { content: formatSlipNumber(slip.totalAddition), styles: center },
+        ],
+        [
+          { content: '9', styles: center },
+          { content: 'Total deductions', rowSpan: 2 },
+          { content: 'EPF', styles: center },
+          { content: 'ESIC', styles: center },
+          { content: 'Income Tax', styles: center },
+          { content: 'Others Deduction', styles: center },
+          { content: 'Total Deduction', styles: center },
+        ],
+        [
+          { content: '10', styles: center },
+          { content: formatSlipNumber(slip.providentFund), styles: center },
+          { content: formatSlipNumber(slip.esi), styles: center },
+          { content: formatSlipNumber(slip.incomeTax), styles: center },
+          { content: formatSlipNumber(slip.otherDeduction), styles: center },
+          { content: formatSlipNumber(slip.totalDeduction), styles: center },
+        ],
+        [
+          { content: '11', styles: center },
+          'Net wages paid',
+          { content: `Rs. ${rupeesInWords(slip.netSalary)} Rupees Only`, colSpan: 4, styles: center },
+          { content: formatSlipNumber(slip.netSalary), styles: center },
+        ],
       ],
       styles: {
         font: 'helvetica',
-        fontSize: 8.5,
-        cellPadding: { top: 1.05, bottom: 1.05, left: 2, right: 2 },
+        fontSize: 8,
+        cellPadding: { top: 1.15, bottom: 1.15, left: 1.8, right: 1.8 },
         textColor: 0,
         lineColor: 0,
         lineWidth: 0.25,
+        valign: 'middle',
       },
-      headStyles: { fillColor: [255, 255, 255], textColor: 0, fontStyle: 'bold', fontSize: 9.5 },
       columnStyles: {
-        0: { cellWidth: TABLE_WIDTH * 0.3 },
-        1: { cellWidth: TABLE_WIDTH * 0.2, halign: 'right' },
-        2: { cellWidth: TABLE_WIDTH * 0.3 },
-        3: { cellWidth: TABLE_WIDTH * 0.2, halign: 'right' },
+        0: { cellWidth: 9 },
+        1: { cellWidth: 48 },
+        2: { cellWidth: 25 },
+        3: { cellWidth: 23 },
+        4: { cellWidth: 28 },
+        5: { cellWidth: 28 },
+        6: { cellWidth: 29 },
       },
-      didParseCell: (data) => {
-        if (data.section === 'head' && (data.column.index === 1 || data.column.index === 3)) data.cell.styles.halign = 'right';
-        if (data.section === 'body' && data.row.index >= (slip.overtime ? 5 : 4)) data.cell.styles.fontStyle = 'bold';
+      didDrawCell: (data) => {
+        if (firstBannerIndex === 0 && data.section === 'body' && data.row.index === 0 && data.column.index === 0) {
+          const text = bannerLines[0].text;
+          pdf.setFont('helvetica', 'normal');
+          pdf.setFontSize(8.2);
+          const textWidth = pdf.getTextWidth(text);
+          const centerX = data.cell.x + data.cell.width / 2;
+          const underlineY = data.cell.y + data.cell.height / 2 + 1.5;
+          pdf.setDrawColor(0);
+          pdf.setLineWidth(0.2);
+          pdf.line(centerX - textWidth / 2, underlineY, centerX + textWidth / 2, underlineY);
+        }
       },
     });
 
-    const tableEnd = (pdf as InstanceType<typeof jsPDF> & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? top + 100;
-    pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(9.5);
-    pdf.text(`Rupees : ${rupeesInWords(slip.netSalary)} Rupees Only`, LEFT, tableEnd + 5);
+    const tableEnd = (pdf as InstanceType<typeof jsPDF> & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? top + 110;
+    const slotBottom = top + SLIP_HEIGHT - 5;
+    const rightEdge = PAGE_WIDTH - MARGIN_X;
+    const signY = Math.min(slotBottom - 2, Math.max(tableEnd + 18, slotBottom - 4));
+    const rawLabel = company.signatoryLabel?.trim() || '';
+    const label = !rawLabel || /^propritior\s*\/\s*manager\s*:?$/i.test(rawLabel)
+      ? '*Employer/Pay-in-charge signature'
+      : rawLabel;
 
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(9);
-    pdf.text(`Name of Bank:-${slip.bankName}`, LEFT + 2, tableEnd + 10.5);
-    pdf.text(`Bank A/C No.:-${slip.bankAccountNumber}`, PAGE_WIDTH / 2 + 10, tableEnd + 12);
-    pdf.text(`IFSC Code:-${slip.ifscCode}`, LEFT + 2, tableEnd + 15.5);
-
-    const frameTop = top + 6;
-    const frameBottom = top + SLIP_HEIGHT - 3.5;
-    const signY = frameBottom - 5;
-    const stampTop = signatureFit ? signY - signatureFit.height - 1 : signY;
-
+    pdf.setTextColor(0);
     pdf.setDrawColor(0);
-    pdf.setLineWidth(0.4);
-    pdf.rect(FRAME_X, frameTop, FRAME_WIDTH, frameBottom - frameTop);
-
-    if (company.signatoryLabel) pdf.text(company.signatoryLabel, PAGE_WIDTH / 2 + 10, signY);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8.5);
+    const labelWidth = pdf.getTextWidth(label);
     if (signature && signatureFit) {
-      const imageX = signatureLineStart + (PAGE_WIDTH - LEFT - signatureLineStart - signatureFit.width) / 2;
+      const stampTop = Math.max(tableEnd + 2, signY - signatureFit.height - 4);
+      const imageX = labelWidth > signatureFit.width
+        ? rightEdge - labelWidth / 2 - signatureFit.width / 2
+        : rightEdge - signatureFit.width;
       pdf.addImage(
         signature.dataUrl,
         signature.format.toUpperCase(),
@@ -291,8 +388,7 @@ export async function downloadSalarySlipsPdf(lines: PayrollLine[], fromDate: str
         signatureFit.height,
       );
     }
-    pdf.setLineWidth(0.2);
-    pdf.line(signatureLineStart, signY + 0.5, PAGE_WIDTH - LEFT, signY + 0.5);
+    pdf.text(label, rightEdge, signY, { align: 'right' });
 
     if (slot === 0 && index < lines.length - 1) {
       pdf.setLineDashPattern([1.5, 1.5], 0);

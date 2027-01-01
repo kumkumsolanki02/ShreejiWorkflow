@@ -18,7 +18,7 @@ const MAX_PAYROLL_PAGE_SIZE = 100;
 const EMPLOYEE_PAYROLL_SELECT = [
   '_id', 'organizationId', 'locationId', 'name', 'email', 'phone', 'createdAt',
   'bankName', 'bankBranch', 'bankAccountHolder', 'bankAccountNumber', 'bankRoutingCode',
-  'designation', 'skillCategory', 'parentName', 'basicPay', 'dearnessAllowance',
+  'designation', 'skillCategory', 'parentName', 'uan', 'esicNumber', 'basicPay', 'dearnessAllowance',
   'epfoApplicable', 'esicApplicable', 'bonusApplicable', 'department', 'jobTitle', 'currency', 'dailySalary',
   'status', 'disabledOn',
 ].join(' ');
@@ -177,6 +177,8 @@ function payrollLinesForEmployees(user, employees, attendanceByEmployee, overtim
         designation: employee.designation || '',
         skillCategory: employee.skillCategory || '',
         parentName: employee.parentName || '',
+        uan: employee.uan || '',
+        esicNumber: employee.esicNumber || '',
         basicPay,
         dearnessAllowance: Number(employee.dearnessAllowance) || 0,
         epfoApplicable: Boolean(employee.epfoApplicable),

@@ -14,13 +14,16 @@ const RATE_FIELDS = {
 /** Field rules per document; `default` is used until an admin saves the document. */
 const DOCUMENT_FIELDS = {
 	salarySlip: {
-		companyName: { label: 'Company name', max: 120, required: true, default: 'M/S. SHREEJI CARETAKER COMPANY' },
-		address: { label: 'Address', max: 250, default: '[Ragistt. Add.- N-33 , Govind Nager , R.H.B. Colony , Kankroli , Distt-Rajsamand ( Raj.)]' },
-		title: { label: 'Slip title', max: 60, required: true, default: 'Salary Slip' },
-		formNumber: { label: 'Form number', max: 40, default: 'FORM - VIII-C' },
+		annexure: { label: 'Annexure label', max: 40, default: 'Annexure-III' },
+		statutoryHeading: { label: 'Statutory heading', max: 160, default: 'Issuance of wages slip under section 50(3) of code on wages, 2019' },
+		formNumber: { label: 'Form number', max: 40, default: 'FORM-VIII-C' },
 		ruleReference: { label: 'Rule reference', max: 60, default: '(See rule 156)' },
+		title: { label: 'Slip title', max: 60, required: true, default: 'Format for wages slip' },
+		companyName: { label: 'Company name', max: 120, required: true, default: 'M/s. SHREEJI CARETAKER COMPANY' },
+		address: { label: 'Address', max: 250, default: 'N-33 , Govind Nagar , R.H.B. Colony , Kankroli , Distt-Rajsamand ( Raj. ) 313342' },
+		phone: { label: 'Phone number', max: 40, default: '+91-2952-297415' },
 		washingAllowanceRate: { label: 'Washing allowance rate (%)', max: 10, number: { min: 0, max: 100 }, default: '0' },
-		signatoryLabel: { label: 'Signatory label', max: 60, default: 'Propritior/Manager:' },
+		signatoryLabel: { label: 'Signatory label', max: 60, default: '*Employer/Pay-in-charge signature' },
 		signatureImage: { label: 'Signature image', max: 500, cloudinaryImage: true, default: '' },
 	},
 	appointmentLetter: {
@@ -277,6 +280,10 @@ function publicSettings(key, document) {
 	}
 	if (key === 'getAllDocuments' && typeof values.documentOrder === 'string') {
 		values.documentOrder = normalizeGetAllDocumentOrder(values.documentOrder);
+	}
+	// Replace the legacy salary slip signatory default with the FORM-VIII-C label.
+	if (key === 'salarySlip' && /^propritior\s*\/\s*manager\s*:?$/i.test(String(values.signatoryLabel || '').trim())) {
+		values.signatoryLabel = DOCUMENT_FIELDS.salarySlip.signatoryLabel.default;
 	}
 	const history = RATE_FIELDS[key]
 		? { rateHistory: (document?.rateHistory || []).map(({ values: old, fromMonth, toMonth, changedAt }) => ({

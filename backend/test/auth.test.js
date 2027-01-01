@@ -1481,11 +1481,12 @@ test('document settings fall back to separate defaults until saved', async () =>
     const letter = await getDocumentSettings('appointment-letter');
     assert.deepEqual(keys, ['salarySlip', 'appointmentLetter']);
     assert.equal(slip.companyName, DOCUMENT_FIELDS.salarySlip.companyName.default);
-    assert.equal(slip.signatoryLabel, 'Propritior/Manager:');
+    assert.equal(slip.signatoryLabel, '*Employer/Pay-in-charge signature');
+    assert.equal(slip.phone, '+91-2952-297415');
+    assert.equal(slip.annexure, 'Annexure-III');
     assert.equal(letter.companyName, DOCUMENT_FIELDS.appointmentLetter.companyName.default);
     assert.equal(letter.email, 'shreejicaretaker2007@gmail.com');
     assert.equal(letter.terms.split('\n').length, 3);
-    assert.equal('phone' in slip, false);
     await assert.rejects(getDocumentSettings('unknown-document'), (error) => error.statusCode === 404);
   } finally {
     DocumentSettings.findOne = originalFindOne;
@@ -1524,10 +1525,10 @@ test('document settings can only be updated by administrators and are validated 
     const slip = await updateDocumentSettings(
       { id: '507f1f77bcf86cd799439099', role: 'admin' },
       'salary-slip',
-      { companyName: '  Shreeji Services  ', address: ' Kankroli ', title: 'Pay Slip', signatoryLabel: 'Manager:', phone: '123' },
+      { companyName: '  Shreeji Services  ', address: ' Kankroli ', phone: '123', title: 'Pay Slip', signatoryLabel: 'Manager:' },
     );
     assert.deepEqual(filter, { key: 'salarySlip' });
-    assert.deepEqual(update, { $set: { values: { companyName: 'Shreeji Services', address: 'Kankroli', title: 'Pay Slip', formNumber: '', ruleReference: '', washingAllowanceRate: '', signatoryLabel: 'Manager:', signatureImage: '' } } });
+    assert.deepEqual(update, { $set: { values: { annexure: '', statutoryHeading: '', formNumber: '', ruleReference: '', title: 'Pay Slip', companyName: 'Shreeji Services', address: 'Kankroli', phone: '123', washingAllowanceRate: '', signatoryLabel: 'Manager:', signatureImage: '' } } });
     assert.equal(slip.title, 'Pay Slip');
 
     const letter = await updateDocumentSettings(

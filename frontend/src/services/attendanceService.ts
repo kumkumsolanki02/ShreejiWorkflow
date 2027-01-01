@@ -107,6 +107,9 @@ export type PayrollLine = {
   organizationWebsite: string;
   designation?: string;
   skillCategory?: string;
+  parentName?: string;
+  uan?: string;
+  esicNumber?: string;
   department: string;
   jobTitle: string;
   basicPay?: number;
