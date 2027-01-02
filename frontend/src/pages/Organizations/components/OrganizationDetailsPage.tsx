@@ -1,4 +1,4 @@
-﻿import { AddIcon, DeleteIcon, EditIcon, EmailIcon, PhoneIcon, ViewIcon } from '@chakra-ui/icons';
+import { AddIcon, DeleteIcon, EditIcon, EmailIcon, PhoneIcon, ViewIcon } from '@chakra-ui/icons';
 import { Box, Button, Flex, HStack, SimpleGrid, Skeleton, Stack, Text, useDisclosure } from '@chakra-ui/react';
 import { useState, type ReactNode } from 'react';
 import {
@@ -61,15 +61,6 @@ function OrganizationDetailsPage({ organization, isLoading, onBack, onEdit, loca
       key: 'work',
       header: 'Work name',
       render: (location) => <EntityCell shape="circle" name={locationTitle(location)} subtitle={locationSubtitle(location)} />,
-    },
-    {
-      key: 'designation',
-      header: 'Designation',
-      render: (location) => (
-        <Text color="slate.700" textTransform="capitalize">
-          {(location.designations?.length ? location.designations.join(', ') : location.designation) || '—'}
-        </Text>
-      ),
     },
     {
       key: 'po',

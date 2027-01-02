@@ -86,11 +86,11 @@ function OrganizationTable({
       ),
     },
     {
-      key: 'holder',
-      header: 'Account holder',
+      key: 'phone',
+      header: 'Contact number',
       hideBelow: 'md',
-      render: (organization) => (organization.name
-        ? <Text color="slate.700" fontWeight="500">{organization.name}</Text>
+      render: (organization) => (organization.phone
+        ? <Text color="slate.700" fontWeight="500" fontFamily="mono" whiteSpace="nowrap">{organization.phone}</Text>
         : <Text fontSize="xs" color="slate.400" fontStyle="italic">Not added</Text>),
     },
     {
@@ -166,8 +166,8 @@ function OrganizationTable({
               <EntityCell shape="circle" minW="0" name={organization.organizationName || organization.name || organization.email} subtitle={organization.email} />
               <Flex mt={4} pt={3} borderTop="1px solid" borderColor="slate.100" justify="space-between" align="center" gap={3}>
                 <Box minW={0}>
-                  <Text fontSize="xs" color="slate.500">Account holder</Text>
-                  <Text fontSize="sm" fontWeight="600" color={organization.name ? 'slate.800' : 'slate.400'} noOfLines={1}>{organization.name || 'Not added'}</Text>
+                  <Text fontSize="xs" color="slate.500">Contact number</Text>
+                  <Text fontSize="sm" fontWeight="600" fontFamily={organization.phone ? 'mono' : undefined} color={organization.phone ? 'slate.800' : 'slate.400'} noOfLines={1}>{organization.phone || 'Not added'}</Text>
                 </Box>
                 <StatusBadge status={organization.status} />
               </Flex>
@@ -197,7 +197,7 @@ function OrganizationTable({
           }}
         >
           <FilterField label="Search" flex={{ base: '1 1 100%', md: '1 1 280px' }} maxW={{ md: '440px' }}>
-            <SearchInput value={search} onChange={onSearchChange} placeholder="Search organization, holder or email..." label="Search organizations" />
+            <SearchInput value={search} onChange={onSearchChange} placeholder="Search organization, phone or email..." label="Search organizations" />
           </FilterField>
           <FilterField label="Status">
             <FilterSelect<StatusFilter> label="Filter organizations by status" value={statusFilter} options={STATUS_OPTIONS} onChange={onStatusChange} />
