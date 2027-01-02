@@ -49,7 +49,7 @@ const SAVE_LABEL: Record<SaveState, string> = {
 	idle: '',
 	pending: 'Unsaved changes…',
 	saving: 'Saving…',
-	saved: 'All changes saved',
+	saved: 'Saved & synced to Attendance Register',
 	error: 'Could not save — changes will retry on your next edit',
 };
 
@@ -152,7 +152,7 @@ function AttendanceSheetPage({ organizationId }: AttendanceSheetPageProps) {
 				const source = hasMarks(legacy) ? legacy : draft.marks;
 				const nextMarks = Object.fromEntries(rows.map((row) => {
 					const saved = source[row.employeeId];
-					return [row.employeeId, Array.from({ length: register.daysInMonth }, (_, index) => saved?.[index] ?? '')];
+					return [row.employeeId, Array.from({ length: register.daysInMonth }, (_, index) => saved?.[index] || row.days[index] || '')];
 				}));
 				setTemplate({ ...register, rows });
 				setMarks(nextMarks);
@@ -268,14 +268,14 @@ function AttendanceSheetPage({ organizationId }: AttendanceSheetPageProps) {
 			<Box>
 				<Heading size="lg" color="slate.900" lineHeight="1.15">Attendance sheet</Heading>
 				<Text mt={1} fontSize="sm" color="slate.500">
-					Fill the month's attendance and download it as PDF or Excel to send to the admin.
+					Mark monthly attendance here — it automatically syncs to the Attendance Register and payroll. You can also export PDF or Excel.
 				</Text>
 			</Box>
 
-			<Alert status="info" borderRadius="md" fontSize="sm">
+			<Alert status="success" borderRadius="md" fontSize="sm">
 				<AlertIcon />
 				<AlertDescription>
-					This sheet does not mark attendance in the system. Your entries are saved automatically as a draft, so you can continue later from any device.
+					Attendance marked here is saved automatically to the system and synced with the Attendance Register. Future dates, pre-joining days, and blocked employees are safely skipped.
 				</AlertDescription>
 			</Alert>
 
@@ -518,7 +518,7 @@ function AttendanceSheetPage({ organizationId }: AttendanceSheetPageProps) {
 			<ConfirmDialog
 				isOpen={isClearOpen}
 				title="Clear the whole sheet?"
-				description="All marks you entered for this location and month will be removed."
+				description="All attendance marks for this location and month will be removed from both this sheet and the Admin Attendance Register."
 				confirmLabel="Clear sheet"
 				isLoading={isClearing}
 				onClose={() => setIsClearOpen(false)}

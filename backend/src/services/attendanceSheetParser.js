@@ -453,10 +453,14 @@ function pdfPagesToMatrix(pages, { unit = 1 } = {}) {
       const index = nearestPdfColumn(columns, item.x + item.width / 2);
       return index >= 0 && columns[index].type === 'day' && Boolean(lookupMark(item.str));
     };
-    const anchors = body.filter((line) => line.items.some(isDayMark));
+    const isSerialAnchor = (item) => {
+      const index = nearestPdfColumn(columns, item.x + item.width / 2);
+      return index >= 0 && columns[index].type === 'sno' && /^\d{1,4}$/.test(item.str.trim());
+    };
+    const anchors = body.filter((line) => line.items.some(isDayMark) || line.items.some(isSerialAnchor));
     if (anchors.length === 0) continue;
-    const gaps = anchors.slice(1).map((anchor, index) => anchors[index].y - anchor.y);
-    const reach = gaps.length ? Math.min(...gaps) / 2 : 12 * unit;
+    const gaps = anchors.slice(1).map((anchor, index) => anchor.y - anchors[index].y).map((g) => Math.abs(g)).filter((g) => g > 0);
+    const reach = gaps.length ? Math.min(Math.min(...gaps) / 2, 12 * unit) : 12 * unit;
     const pageRows = anchors.map((anchor) => ({ anchor, extras: [] }));
     for (const line of body) {
       if (anchors.includes(line)) continue;
@@ -512,19 +516,67 @@ function pdfPagesToMatrix(pages, { unit = 1 } = {}) {
   return matrix;
 }
 
+/**
+ * Normalizes PDF text item coordinates when a landscape register was rotated onto portrait A4
+ * (e.g. pdf-lib rotate: degrees(90) gives transform [0, b, -c, 0, tx, ty]).
+ */
+function normalizePdfPageOrientation(rawItems) {
+  let rot90Ccw = 0;
+  let rot90Cw = 0;
+  let rot180 = 0;
+  let upright = 0;
+  for (const item of rawItems) {
+    const [a = 1, b = 0] = item.transform || [];
+    if (Math.abs(b) > Math.abs(a)) {
+      if (b > 0) rot90Ccw += 1;
+      else rot90Cw += 1;
+    } else if (a < 0) {
+      rot180 += 1;
+    } else {
+      upright += 1;
+    }
+  }
+  const mapCoords = (item) => {
+    const tx = item.transform[4];
+    const ty = item.transform[5];
+    const width = item.width || 0;
+    if (rot90Ccw > upright && rot90Ccw >= rot90Cw && rot90Ccw >= rot180) {
+      return { str: item.str, x: ty, y: -tx, width };
+    }
+    if (rot90Cw > upright && rot90Cw > rot90Ccw && rot90Cw >= rot180) {
+      return { str: item.str, x: -ty, y: tx, width };
+    }
+    if (rot180 > upright && rot180 > rot90Ccw && rot180 > rot90Cw) {
+      return { str: item.str, x: -tx, y: -ty, width };
+    }
+    return { str: item.str, x: tx, y: ty, width };
+  };
+  return rawItems.map(mapCoords);
+}
+
 async function extractPdfSource(buffer) {
-  const pdfParse = require('pdf-parse');
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  // Copy into an isolated Uint8Array so pdf.js cannot detach the caller's Buffer (or fail on Node's pool).
+  const data = Uint8Array.from(buffer);
+  const document = await pdfjs.getDocument({ data, verbosity: 0, useSystemFonts: true }).promise;
   const pages = [];
-  await pdfParse(buffer, {
-    pagerender: async (page) => {
+  try {
+    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
+      const page = await document.getPage(pageNumber);
       const content = await page.getTextContent();
-      const items = content.items
-        .map((item) => ({ str: String(item.str || '').trim(), x: item.transform[4], y: item.transform[5], width: item.width || 0 }))
+      const rawItems = content.items
+        .map((item) => ({
+          str: String(item.str || '').trim(),
+          transform: item.transform || [1, 0, 0, 1, 0, 0],
+          width: item.width || 0,
+          height: item.height || 0,
+        }))
         .filter((item) => item.str);
-      pages.push(items);
-      return '';
-    },
-  });
+      pages.push(normalizePdfPageOrientation(rawItems));
+    }
+  } finally {
+    await document.destroy().catch(() => null);
+  }
   const text = pages
     .map((items) => groupPdfLines(items).map((line) => line.items.map((item) => item.str).join('  ')).join('\n'))
     .join('\n')

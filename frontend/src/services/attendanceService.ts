@@ -567,6 +567,10 @@ export type AttendanceSheetMarks = Record<string, AttendanceRegisterMark[]>;
 export type AttendanceSheetDraft = AttendanceSheetScope & {
   marks: AttendanceSheetMarks;
   updatedAt: string | null;
+  synced?: number;
+  skippedFutureDays?: number;
+  skippedBlocked?: number;
+  skippedNotJoined?: number;
 };
 
 export async function getAttendanceSheetDraft(scope: AttendanceSheetScope, signal?: AbortSignal) {
@@ -575,7 +579,11 @@ export async function getAttendanceSheetDraft(scope: AttendanceSheetScope, signa
 }
 
 export async function saveAttendanceSheetDraft(scope: AttendanceSheetScope, marks: AttendanceSheetMarks) {
-  const { data } = await api.put<AttendanceSheetDraft>('/attendance/sheet', { ...scope, marks });
+  const { data } = await api.put<AttendanceSheetDraft>('/attendance/sheet', {
+    ...scope,
+    marks,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
   return data;
 }
 

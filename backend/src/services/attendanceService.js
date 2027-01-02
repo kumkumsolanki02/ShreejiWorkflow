@@ -461,6 +461,54 @@ async function parseAttendanceMonth(user, input = {}) {
   const periodMismatch = source.period
     && (source.period.month !== selected.monthNumber || source.period.year !== selected.year);
 
+  const warnings = [];
+  if (periodMismatch) {
+    warnings.push(`This sheet is for ${source.period.label}, but the selected month is ${selected.period.label}. Change the month or upload the correct sheet.`);
+  }
+  let skippedNotJoinedMarks = 0;
+
+  const rows = parsed.rows.map((row) => {
+    const matched = matchExtractedEmployee(
+      { name: row.extractedName, parentName: row.extractedParentName },
+      employees,
+    );
+    const employee = matched.employee;
+    const readings = Array.from({ length: lastImportableDay }, (_, index) => {
+      const date = `${selected.month}-${String(index + 1).padStart(2, '0')}`;
+      const reading = row.days[index + 1] || null;
+      if (employee && !canMarkAttendanceOn(employee, date)) return null;
+      if (employee && !hasJoinedBy(employee, date)) {
+        if (reading) skippedNotJoinedMarks += 1;
+        return null;
+      }
+      return reading;
+    });
+    const existing = Array.from({ length: lastImportableDay }, (_, index) => (
+      employee ? existingByKey.get(`${String(employee._id)}|${index + 1}`) || null : null
+    ));
+    return {
+      extractedName: row.extractedName,
+      extractedParentName: row.extractedParentName || '',
+      employeeId: employee ? String(employee._id) : null,
+      employeeName: employee?.name || '',
+      parentName: employee?.parentName || '',
+      match: matched.match,
+      marks: readings.map((reading) => reading?.status || null),
+      details: readings.map((reading) => (reading ? {
+        mark: reading.mark,
+        confidence: reading.confidence,
+        suggested: reading.suggested || null,
+        reason: reading.reason || '',
+        crop: reading.crop || '',
+      } : null)),
+      existing,
+    };
+  });
+
+  if (skippedNotJoinedMarks > 0) {
+    warnings.push(`${skippedNotJoinedMarks} mark${skippedNotJoinedMarks === 1 ? '' : 's'} skipped because they are before the employee's Date of joining. Update Date of joining on the employee profile to import them.`);
+  }
+
   return {
     uploadId: upload ? String(upload._id) : null,
     month: selected.month,
@@ -470,42 +518,9 @@ async function parseAttendanceMonth(user, input = {}) {
     sheetDays: parsed.dayColumns,
     skippedFutureDays: [...futureDays].sort((a, b) => a - b),
     sheetPeriod: source.period,
-    warning: periodMismatch
-      ? `This sheet is for ${source.period.label}, but the selected month is ${selected.period.label}. Change the month or upload the correct sheet.`
-      : '',
+    warning: warnings.join(' '),
     employees: employees.map(publicEmployee),
-    rows: parsed.rows.map((row) => {
-      const matched = matchExtractedEmployee(
-        { name: row.extractedName, parentName: row.extractedParentName },
-        employees,
-      );
-      const employee = matched.employee;
-      const readings = Array.from({ length: lastImportableDay }, (_, index) => {
-        const date = `${selected.month}-${String(index + 1).padStart(2, '0')}`;
-        if (employee && (!canMarkAttendanceOn(employee, date) || !hasJoinedBy(employee, date))) return null;
-        return row.days[index + 1] || null;
-      });
-      const existing = Array.from({ length: lastImportableDay }, (_, index) => (
-        employee ? existingByKey.get(`${String(employee._id)}|${index + 1}`) || null : null
-      ));
-      return {
-        extractedName: row.extractedName,
-        extractedParentName: row.extractedParentName || '',
-        employeeId: employee ? String(employee._id) : null,
-        employeeName: employee?.name || '',
-        parentName: employee?.parentName || '',
-        match: matched.match,
-        marks: readings.map((reading) => reading?.status || null),
-        details: readings.map((reading) => (reading ? {
-          mark: reading.mark,
-          confidence: reading.confidence,
-          suggested: reading.suggested || null,
-          reason: reading.reason || '',
-          crop: reading.crop || '',
-        } : null)),
-        existing,
-      };
-    }),
+    rows,
   };
 }
 
